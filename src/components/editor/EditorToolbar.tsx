@@ -104,9 +104,11 @@ export interface EditorToolbarProps {
   onSaveAs: () => void;
 }
 
-const modes: { mode: EditorMode; icon: typeof Code; label: string }[] = [
-  { mode: 'edit', icon: Code, label: 'Edit' },
+// Live leads (the flagship mode), separated from the utility modes.
+// `divider` renders a separator BEFORE that entry.
+const modes: { mode: EditorMode; icon: typeof Code; label: string; divider?: boolean }[] = [
   { mode: 'live', icon: BookOpen, label: 'Live preview' },
+  { mode: 'edit', icon: Code, label: 'Edit', divider: true },
   { mode: 'split', icon: Columns2, label: 'Split' },
   { mode: 'preview', icon: Eye, label: 'Preview' },
 ];
@@ -175,11 +177,12 @@ export function EditorToolbar({
         </>
       ) : (
         <>
-          {modes.map(({ mode, icon: Icon, label }) => {
+          {modes.map(({ mode, icon: Icon, label, divider }) => {
             const disabled = modeDisabledFor(docLanguage, mode);
             return (
+              <Fragment key={mode}>
+              {divider && <div className="w-px h-3 bg-[var(--color-border)]" />}
               <button
-                key={mode}
                 title={disabled ? `${label} — markdown only` : label}
                 disabled={disabled}
                 onClick={() => setEditorMode(mode)}
@@ -193,6 +196,7 @@ export function EditorToolbar({
               >
                 <Icon size={12} />
               </button>
+              </Fragment>
             );
           })}
           <div className="w-px h-3 bg-[var(--color-border)]" />
