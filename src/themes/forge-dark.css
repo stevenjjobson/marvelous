@@ -1,0 +1,46 @@
+:root[data-theme="forge-dark"] {
+  --color-bg-primary: #1a1a2e;
+  --color-bg-secondary: #16213e;
+  --color-bg-editor: #0f0f1a;
+  --color-bg-hover: #222244;
+  --color-bg-active: #2a2a50;
+  --color-bg-input: #12122a;
+  --color-bg-overlay: rgba(10, 10, 20, 0.85);
+  --color-text-primary: #e0e0e0;
+  --color-text-secondary: #a0a0b0;
+  --color-text-muted: #6a6a80;
+  --color-accent: #e94560;
+  --color-accent-hover: #ff6b81;
+  --color-accent-muted: rgba(233, 69, 96, 0.15);
+  --color-border: #2a2a4a;
+  --color-border-focus: #e94560;
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+  --color-error: #ef4444;
+  --color-info: #60a5fa;
+  --color-badge-active: #4ade80;
+  --color-badge-draft: #fbbf24;
+  --color-badge-archived: #6a6a80;
+  /* Syntax tokens — editor code highlighting (Forge brand palette) */
+  --color-syntax-keyword: #e94560;
+  --color-syntax-string: #4ade80;
+  --color-syntax-comment: #6a6a80;
+  --color-syntax-constant: #fbbf24;
+  --color-syntax-type: #22d3ee;
+  --color-syntax-function: #60a5fa;
+  --color-syntax-variable: #e0e0e0;
+  --color-syntax-operator: #a78bfa;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Typography slots — overridable via Settings → Appearance → Typography */
+  --font-ui: var(--font-sans);
+  --font-editor: var(--font-mono);
+  --font-preview: 'Charter', 'Iowan Old Style', Georgia, serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.4);
+  --scrollbar-thumb: #3a3a5a;
+  --scrollbar-track: transparent;
+}

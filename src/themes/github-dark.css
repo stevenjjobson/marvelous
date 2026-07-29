@@ -1,0 +1,44 @@
+:root[data-theme="github-dark"] {
+  --color-bg-primary: #0d1117;
+  --color-bg-secondary: #010409;
+  --color-bg-editor: #0d1117;
+  --color-bg-hover: #161b22;
+  --color-bg-active: #1f2428;
+  --color-bg-input: #010409;
+  --color-bg-overlay: rgba(13, 17, 23, 0.9);
+  --color-text-primary: #c9d1d9;
+  --color-text-secondary: #b1bac4;
+  --color-text-muted: #484f58;
+  --color-accent: #58a6ff;
+  --color-accent-hover: #79b8ff;
+  --color-accent-muted: rgba(88, 166, 255, 0.15);
+  --color-border: #30363d;
+  --color-border-focus: #58a6ff;
+  --color-success: #3fb950;
+  --color-warning: #d29922;
+  --color-error: #f85149;
+  --color-info: #58a6ff;
+  --color-badge-active: #3fb950;
+  --color-badge-draft: #d29922;
+  --color-badge-archived: #484f58;
+  /* Syntax tokens — editor code highlighting (GitHub Dark palette) */
+  --color-syntax-keyword: #ff7b72;
+  --color-syntax-string: #a5d6ff;
+  --color-syntax-comment: #8b949e;
+  --color-syntax-constant: #79c0ff;
+  --color-syntax-type: #ffa657;
+  --color-syntax-function: #d2a8ff;
+  --color-syntax-variable: #c9d1d9;
+  --color-syntax-operator: #ff7b72;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Typography slots — overridable via Settings → Appearance → Typography */
+  --font-ui: var(--font-sans);
+  --font-editor: var(--font-mono);
+  --font-preview: 'Charter', 'Iowan Old Style', Georgia, serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.35);
+}

@@ -1,0 +1,62 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { invoke } from '@tauri-apps/api/core';
+import App from './App';
+import './index.css';
+import { useAppStore } from './stores/appStore';
+import { useWorkspaceStore } from './stores/workspaceStore';
+import { markConfigHydrated, configHydrated } from './lib/hydration';
+import { drainLaunchFiles, initSystemOpenListener } from './lib/open-from-system';
+import type { ThemeName } from './lib/types';
+
+// Entry module — editing this file forces a full vite reload (useful when a
+// mid-HMR error has crashed the React tree, which has no error boundary).
+// Apply the persisted theme before first paint so there's no theme flash.
+document.documentElement.dataset.theme = useAppStore.getState().theme;
+
+// Hydrate persisted config (fonts, ligatures, last workspace) in the
+// background — the app renders immediately with defaults.
+void (async () => {
+  try {
+    const cfg = await invoke<Record<string, unknown>>('load_config');
+    const s = useAppStore.getState();
+    if (typeof cfg.theme === 'string') s.setTheme(cfg.theme as ThemeName);
+    if (typeof cfg.ui_font === 'string') s.setUiFont(cfg.ui_font);
+    if (typeof cfg.editor_font === 'string') s.setEditorFont(cfg.editor_font);
+    if (typeof cfg.preview_font === 'string') s.setPreviewFont(cfg.preview_font);
+    if (typeof cfg.editor_ligatures === 'boolean') s.setEditorLigatures(cfg.editor_ligatures);
+    if (Array.isArray(cfg.favorites)) {
+      useWorkspaceStore.getState().setFavorites(cfg.favorites.filter((f): f is string => typeof f === 'string'));
+    }
+    if (Array.isArray(cfg.pinned_workspaces)) {
+      useWorkspaceStore.getState().setPinnedWorkspaces(
+        cfg.pinned_workspaces.filter((p): p is string => typeof p === 'string'),
+      );
+    }
+    if (typeof cfg.last_workspace === 'string' && cfg.last_workspace) {
+      await useWorkspaceStore.getState().openWorkspace(cfg.last_workspace);
+    }
+  } catch (err) {
+    console.error('Config hydrate failed:', err);
+  } finally {
+    // Always release the gate — a failed hydrate must not deadlock
+    // system-open handling.
+    markConfigHydrated();
+  }
+})();
+
+// OS-open plumbing (file associations / "Open with"): listener first so the
+// nudge window is closed, then drain the argv queue once hydration settles.
+// Module scope, not a React effect — StrictMode would double-register.
+initSystemOpenListener();
+void configHydrated.then(() => drainLaunchFiles());
+
+// Repo-monitor refresh wiring (pin-list subscription + focus listener)
+// lives in workspaceStore next to refreshPinStatuses — hydration's
+// setPinnedWorkspaces triggers it via the subscription.
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

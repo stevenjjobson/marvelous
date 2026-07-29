@@ -1,0 +1,44 @@
+:root[data-theme="catppuccin"] {
+  --color-bg-primary: #1e1e2e;
+  --color-bg-secondary: #181825;
+  --color-bg-editor: #1e1e2e;
+  --color-bg-hover: #313244;
+  --color-bg-active: #45475a;
+  --color-bg-input: #181825;
+  --color-bg-overlay: rgba(30, 30, 46, 0.9);
+  --color-text-primary: #cdd6f4;
+  --color-text-secondary: #bac2de;
+  --color-text-muted: #6c7086;
+  --color-accent: #cba6f7;
+  --color-accent-hover: #d8b9ff;
+  --color-accent-muted: rgba(203, 166, 247, 0.15);
+  --color-border: #313244;
+  --color-border-focus: #cba6f7;
+  --color-success: #a6e3a1;
+  --color-warning: #f9e2af;
+  --color-error: #f38ba8;
+  --color-info: #89b4fa;
+  --color-badge-active: #a6e3a1;
+  --color-badge-draft: #f9e2af;
+  --color-badge-archived: #6c7086;
+  /* Syntax tokens — editor code highlighting (Catppuccin Mocha palette) */
+  --color-syntax-keyword: #cba6f7;
+  --color-syntax-string: #a6e3a1;
+  --color-syntax-comment: #6c7086;
+  --color-syntax-constant: #fab387;
+  --color-syntax-type: #f9e2af;
+  --color-syntax-function: #89b4fa;
+  --color-syntax-variable: #cdd6f4;
+  --color-syntax-operator: #89dceb;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Typography slots — overridable via Settings → Appearance → Typography */
+  --font-ui: var(--font-sans);
+  --font-editor: var(--font-mono);
+  --font-preview: 'Charter', 'Iowan Old Style', Georgia, serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.35);
+}

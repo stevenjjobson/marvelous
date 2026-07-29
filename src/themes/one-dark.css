@@ -1,0 +1,44 @@
+:root[data-theme="one-dark"] {
+  --color-bg-primary: #282c34;
+  --color-bg-secondary: #21252b;
+  --color-bg-editor: #282c34;
+  --color-bg-hover: #2c313a;
+  --color-bg-active: #3a3f4b;
+  --color-bg-input: #21252b;
+  --color-bg-overlay: rgba(40, 44, 52, 0.9);
+  --color-text-primary: #abb2bf;
+  --color-text-secondary: #9da5b4;
+  --color-text-muted: #5c6370;
+  --color-accent: #61afef;
+  --color-accent-hover: #79bdf5;
+  --color-accent-muted: rgba(97, 175, 239, 0.15);
+  --color-border: #3a3f4b;
+  --color-border-focus: #61afef;
+  --color-success: #98c379;
+  --color-warning: #e5c07b;
+  --color-error: #e06c75;
+  --color-info: #56b6c2;
+  --color-badge-active: #98c379;
+  --color-badge-draft: #e5c07b;
+  --color-badge-archived: #5c6370;
+  /* Syntax tokens — editor code highlighting (Atom One Dark palette) */
+  --color-syntax-keyword: #c678dd;
+  --color-syntax-string: #98c379;
+  --color-syntax-comment: #5c6370;
+  --color-syntax-constant: #d19a66;
+  --color-syntax-type: #e5c07b;
+  --color-syntax-function: #61afef;
+  --color-syntax-variable: #e06c75;
+  --color-syntax-operator: #56b6c2;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Typography slots — overridable via Settings → Appearance → Typography */
+  --font-ui: var(--font-sans);
+  --font-editor: var(--font-mono);
+  --font-preview: 'Charter', 'Iowan Old Style', Georgia, serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.35);
+}

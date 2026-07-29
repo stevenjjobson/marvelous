@@ -1,0 +1,46 @@
+:root[data-theme="nord"] {
+  --color-bg-primary: #2e3440;
+  --color-bg-secondary: #3b4252;
+  --color-bg-editor: #282e3a;
+  --color-bg-hover: #434c5e;
+  --color-bg-active: #4c566a;
+  --color-bg-input: #282e3a;
+  --color-bg-overlay: rgba(40, 46, 58, 0.9);
+  --color-text-primary: #eceff4;
+  --color-text-secondary: #d8dee9;
+  --color-text-muted: #7b88a1;
+  --color-accent: #88c0d0;
+  --color-accent-hover: #8fbcbb;
+  --color-accent-muted: rgba(136, 192, 208, 0.15);
+  --color-border: #4c566a;
+  --color-border-focus: #88c0d0;
+  --color-success: #a3be8c;
+  --color-warning: #ebcb8b;
+  --color-error: #bf616a;
+  --color-info: #81a1c1;
+  --color-badge-active: #a3be8c;
+  --color-badge-draft: #ebcb8b;
+  --color-badge-archived: #7b88a1;
+  /* Syntax tokens — editor code highlighting (Nord palette) */
+  --color-syntax-keyword: #81a1c1;
+  --color-syntax-string: #a3be8c;
+  --color-syntax-comment: #616e88;
+  --color-syntax-constant: #b48ead;
+  --color-syntax-type: #8fbcbb;
+  --color-syntax-function: #88c0d0;
+  --color-syntax-variable: #d8dee9;
+  --color-syntax-operator: #81a1c1;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Typography slots — overridable via Settings → Appearance → Typography */
+  --font-ui: var(--font-sans);
+  --font-editor: var(--font-mono);
+  --font-preview: 'Charter', 'Iowan Old Style', Georgia, serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.35);
+  --scrollbar-thumb: #4c566a;
+  --scrollbar-track: transparent;
+}

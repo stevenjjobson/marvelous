@@ -1,0 +1,44 @@
+:root[data-theme="gruvbox"] {
+  --color-bg-primary: #282828;
+  --color-bg-secondary: #1d2021;
+  --color-bg-editor: #282828;
+  --color-bg-hover: #3c3836;
+  --color-bg-active: #504945;
+  --color-bg-input: #1d2021;
+  --color-bg-overlay: rgba(40, 40, 40, 0.9);
+  --color-text-primary: #ebdbb2;
+  --color-text-secondary: #d5c4a1;
+  --color-text-muted: #928374;
+  --color-accent: #fe8019;
+  --color-accent-hover: #ffab57;
+  --color-accent-muted: rgba(254, 128, 25, 0.15);
+  --color-border: #3c3836;
+  --color-border-focus: #fe8019;
+  --color-success: #b8bb26;
+  --color-warning: #fabd2f;
+  --color-error: #fb4934;
+  --color-info: #83a598;
+  --color-badge-active: #b8bb26;
+  --color-badge-draft: #fabd2f;
+  --color-badge-archived: #928374;
+  /* Syntax tokens — editor code highlighting (Gruvbox palette) */
+  --color-syntax-keyword: #fb4934;
+  --color-syntax-string: #b8bb26;
+  --color-syntax-comment: #928374;
+  --color-syntax-constant: #d3869b;
+  --color-syntax-type: #fabd2f;
+  --color-syntax-function: #b8bb26;
+  --color-syntax-variable: #ebdbb2;
+  --color-syntax-operator: #fe8019;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Typography slots — overridable via Settings → Appearance → Typography */
+  --font-ui: var(--font-sans);
+  --font-editor: var(--font-mono);
+  --font-preview: 'Charter', 'Iowan Old Style', Georgia, serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.35);
+}

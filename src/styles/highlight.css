@@ -1,0 +1,82 @@
+/*
+ * highlight.js token colors mapped to the app theme variables.
+ *
+ * Imported from index.css after the theme files so the cascade picks up the
+ * active theme's accent, success, warning, info, and error colors. This means
+ * code blocks in the markdown preview look right under every bundled theme
+ * without having to ship a separate hljs theme per app theme.
+ */
+
+.hljs {
+  display: block;
+  overflow-x: auto;
+  color: var(--color-text-primary);
+  background: transparent;
+}
+
+/* Comments */
+.hljs-comment,
+.hljs-quote {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+/* Keywords + control flow */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-name,
+.hljs-tag {
+  color: var(--color-accent);
+}
+
+/* Strings */
+.hljs-string,
+.hljs-title,
+.hljs-section,
+.hljs-attribute,
+.hljs-literal,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-addition {
+  color: var(--color-success);
+}
+
+/* Numbers, constants, regex */
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-meta,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-regexp {
+  color: var(--color-warning);
+}
+
+/* Variables, params */
+.hljs-variable,
+.hljs-attr,
+.hljs-params {
+  color: var(--color-info);
+}
+
+/* Function names */
+.hljs-function .hljs-title,
+.hljs-title.function_ {
+  color: var(--color-info);
+}
+
+/* Errors / deletions */
+.hljs-deletion {
+  color: var(--color-error);
+}
+
+/* Emphasis */
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: bold;
+}

@@ -1,0 +1,219 @@
+import { create } from 'zustand';
+import { stripDfdLayers } from '../lib/dfd';
+import type { EditorMode, EditorTab } from '../lib/types';
+
+/** Editor language for a file path — the axis `buildMarkdownExtensions`
+ *  keys on. YAML gets a first-class yaml parse (Live/Edit render it
+ *  correctly); 'code' covers the curated programming-language set (parser
+ *  lazy-loaded from @codemirror/language-data, edit mode only); everything
+ *  else rides the markdown pipeline. Keep CODE_EXTS in sync with FILE_EXTS
+ *  in src-tauri/src/commands/workspace_commands.rs — Rust gates what the
+ *  trees show, this gates how it parses. */
+export type EditorLanguage = 'markdown' | 'yaml' | 'code';
+const CODE_EXTS = new Set([
+  'json', 'toml', 'js', 'jsx', 'ts', 'tsx', 'py', 'rs', 'go', 'java',
+  'c', 'cpp', 'h', 'cs', 'sh', 'ps1', 'css', 'sql', 'xml',
+]);
+export function editorLanguageForPath(path: string): EditorLanguage {
+  if (/\.ya?ml$/i.test(path)) return 'yaml';
+  const ext = path.split('.').pop()?.toLowerCase() ?? '';
+  return CODE_EXTS.has(ext) ? 'code' : 'markdown';
+}
+
+/** Viewer routing for a file path — non-null means the file opens as a
+ *  read-only viewer tab (iframe-based) and must NEVER go through read_file
+ *  (PDFs are not UTF-8). */
+export function viewerKindForPath(path: string): 'pdf' | 'html' | null {
+  if (/\.pdf$/i.test(path)) return 'pdf';
+  if (/\.html?$/i.test(path)) return 'html';
+  return null;
+}
+
+/** Single source of truth for mode availability per language — consumed by
+ *  modeOverrideFor (store steering) AND EditorToolbar (button disabling) so
+ *  the two can't drift. */
+export function modeDisabledFor(language: EditorLanguage, mode: EditorMode): boolean {
+  if (language === 'code') return mode !== 'edit';
+  if (language === 'yaml') return mode === 'preview' || mode === 'split';
+  return false;
+}
+
+/** Mode steering when a tab becomes active, keyed by file type. The
+ *  editorMode is global/sticky across tabs, so activating a structured
+ *  non-markdown file must step it OUT of modes that would mis-render it:
+ *  code files (incl. json/toml) get a real language parse but no markdown
+ *  render semantics → force plain source 'edit'; yaml parses natively so
+ *  Live/Edit are fine and only the markdown-renderer modes step over to
+ *  'live' (preview and split reflow YAML as paragraphs). Viewer tabs
+ *  (pdf/html) don't use the editor at all — leave the mode untouched.
+ *  Markdown tabs never steer. Applied on every activation path (openFile
+ *  new + existing tab, setActiveTab, closeTab's neighbor pick);
+ *  EditorToolbar disables the unavailable modes so the picker can't
+ *  re-break the steered state. */
+function modeOverrideFor(
+  path: string | null,
+  mode: EditorMode,
+): { editorMode: EditorMode } | Record<string, never> {
+  if (!path) return {};
+  if (viewerKindForPath(path)) return {};
+  const language = editorLanguageForPath(path);
+  if (!modeDisabledFor(language, mode)) return {};
+  return { editorMode: language === 'code' ? 'edit' : 'live' };
+}
+
+export interface CompareState {
+  path: string;
+  fromHash: string;
+  toHash: string;
+  fromLabel: string;
+  toLabel: string;
+  fromContent: string;
+  toContent: string;
+}
+
+interface EditorState {
+  tabs: EditorTab[];
+  activeTabPath: string | null;
+  editorMode: EditorMode;
+  chatPanelOpen: boolean;
+  wikilinksOpen: boolean;
+  historyOpen: boolean;
+  outlineOpen: boolean;
+  // Topmost visible doc line (0-based) in the active editor, written by the
+  // MarkdownEditor scroll tracker. ONLY OutlineBar should select this — it
+  // derives the active-section highlight from it. Phase 14.3 Track 5b.
+  editorTopLine: number;
+  compareState: CompareState | null;
+
+  openFile: (tab: EditorTab) => void;
+  closeTab: (path: string) => void;
+  setActiveTab: (path: string) => void;
+  updateTabContent: (path: string, content: string) => void;
+  markTabClean: (path: string) => void;
+  reloadTab: (path: string, content: string) => void;
+  markExternallyModified: (path: string) => void;
+  markExternallyResolved: (path: string) => void;
+  setEditorMode: (mode: EditorMode) => void;
+  setChatPanelOpen: (open: boolean) => void;
+  setWikilinksOpen: (open: boolean) => void;
+  setHistoryOpen: (open: boolean) => void;
+  setOutlineOpen: (open: boolean) => void;
+  setEditorTopLine: (line: number) => void;
+  setCompareState: (state: CompareState | null) => void;
+  clearCompare: () => void;
+}
+
+export const useEditorStore = create<EditorState>((set, get) => ({
+  tabs: [],
+  activeTabPath: null,
+  // Default to Live (Obsidian-style inline render WHILE editing) now that it renders
+  // headings/lists/tables/mermaid/images/checkboxes and reveals raw source on the
+  // active line. Structured non-markdown files steer this global mode at tab
+  // activation via modeOverrideFor above: code files force 'edit'; yaml (which has
+  // first-class CodeMirror language support) only steps out of preview/split.
+  editorMode: 'live',
+  chatPanelOpen: false,
+  wikilinksOpen: false,
+  historyOpen: false,
+  outlineOpen: false,
+  editorTopLine: 0,
+  compareState: null,
+
+  openFile: (tab) => {
+    // Mode steering (modeOverrideFor) runs on BOTH branches — re-activating an
+    // existing tab must steer just like a fresh open, since the mode may have
+    // moved while another tab was active. Centralized here (plus setActiveTab /
+    // closeTab) so every activation path is covered; callers like
+    // file-access-open.ts don't force modes themselves anymore.
+    const existing = get().tabs.find((t) => t.path === tab.path);
+    if (existing) {
+      set((state) => ({
+        activeTabPath: tab.path,
+        ...modeOverrideFor(tab.path, state.editorMode),
+      }));
+    } else {
+      // Store boundary is THE strip point: every entry path (tree click,
+      // wikilink, OS open, git revert) yields a pure human-content doc.
+      const clean = { ...tab, content: stripDfdLayers(tab.content) };
+      set((state) => ({
+        tabs: [...state.tabs, clean],
+        activeTabPath: tab.path,
+        ...modeOverrideFor(tab.path, state.editorMode),
+      }));
+    }
+  },
+
+  closeTab: (path) => {
+    set((state) => {
+      const newTabs = state.tabs.filter((t) => t.path !== path);
+      let newActive = state.activeTabPath;
+      if (newActive === path) {
+        const idx = state.tabs.findIndex((t) => t.path === path);
+        newActive = newTabs[Math.min(idx, newTabs.length - 1)]?.path ?? null;
+      }
+      return {
+        tabs: newTabs,
+        activeTabPath: newActive,
+        ...modeOverrideFor(newActive, state.editorMode),
+      };
+    });
+  },
+
+  setActiveTab: (path) =>
+    set((state) => ({
+      activeTabPath: path,
+      ...modeOverrideFor(path, state.editorMode),
+    })),
+
+  updateTabContent: (path, content) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.path === path ? { ...t, content, dirty: true } : t
+      ),
+    })),
+
+  markTabClean: (path) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.path === path ? { ...t, dirty: false } : t
+      ),
+    })),
+
+  // Strips at the store boundary like openFile — covers save-reload,
+  // reload-from-disk, AND git revert (which reads raw file content).
+  reloadTab: (path, content) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.path === path
+          ? { ...t, content: stripDfdLayers(content), dirty: false, externallyModified: false }
+          : t
+      ),
+    })),
+
+  markExternallyModified: (path) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.path === path ? { ...t, externallyModified: true } : t
+      ),
+    })),
+
+  // "Keep mine" path on the externally-modified banner — drops the
+  // changed-on-disk flag without touching dirty or content. The user
+  // accepts that the on-disk version differs and a future Save will
+  // overwrite it. reloadTab is the opposite path (adopt the disk side).
+  markExternallyResolved: (path) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.path === path ? { ...t, externallyModified: false } : t
+      ),
+    })),
+
+  setEditorMode: (mode) => set({ editorMode: mode }),
+  setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
+  setWikilinksOpen: (open) => set({ wikilinksOpen: open }),
+  setHistoryOpen: (open) => set({ historyOpen: open }),
+  setOutlineOpen: (open) => set({ outlineOpen: open }),
+  setEditorTopLine: (line) => set({ editorTopLine: line }),
+  setCompareState: (state) => set({ compareState: state }),
+  clearCompare: () => set({ compareState: null }),
+}));

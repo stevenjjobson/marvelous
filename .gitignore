@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src-tauri/target/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local AI-workflow config — not part of the public repo
+CLAUDE.md
+.claude/
+.mcp.json
+Marvelous_Graphics_Asset_Sheet2.png

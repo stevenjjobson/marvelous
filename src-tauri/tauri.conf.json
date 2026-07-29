@@ -1,0 +1,55 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Marvelous",
+  "version": "0.1.0",
+  "identifier": "com.marvelous.reader",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5174",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Marvelous",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 800,
+        "minHeight": 560,
+        "resizable": true,
+        "dragDropEnabled": true,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "fileAssociations": [
+      { "ext": ["md", "markdown"], "name": "Marvelous.Markdown", "description": "Markdown Document", "mimeType": "text/markdown", "role": "Editor" },
+      { "ext": ["yaml", "yml"], "name": "Marvelous.YAML", "description": "YAML Document", "role": "Editor" },
+      { "ext": ["json"], "name": "Marvelous.JSON", "description": "JSON Document", "role": "Editor" },
+      { "ext": ["toml"], "name": "Marvelous.TOML", "description": "TOML Document", "role": "Editor" },
+      { "ext": ["txt"], "name": "Marvelous.Text", "description": "Text Document", "role": "Editor" },
+      { "ext": ["pdf"], "name": "Marvelous.PDF", "description": "PDF Document", "mimeType": "application/pdf", "role": "Viewer" },
+      { "ext": ["html", "htm"], "name": "Marvelous.HTML", "description": "HTML Document", "mimeType": "text/html", "role": "Viewer" }
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

@@ -1,0 +1,410 @@
+import { useState, useRef, useCallback, useEffect } from 'react';
+import { useEditorStore } from '../../stores/editorStore';
+import { MarkdownEditor } from './MarkdownEditor';
+import { MarkdownPreview } from './MarkdownPreview';
+import { DiffPane } from './DiffPane';
+import { ViewerPane } from './ViewerPane';
+import { EditorToolbar } from './EditorToolbar';
+import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock } from 'lucide-react';
+import { EditorSidePanel } from './EditorSidePanel';
+import { OutlineBar } from './OutlineBar';
+import { getActiveEditorView } from './editorViewRef';
+import { invoke } from '@tauri-apps/api/core';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { UniversalContextMenu } from '../shared/UniversalContextMenu';
+import { useFileOperations } from '../../hooks/useFileOperations';
+
+
+export function EditorPane() {
+  const tabs = useEditorStore((s) => s.tabs);
+  const activeTabPath = useEditorStore((s) => s.activeTabPath);
+  const editorMode = useEditorStore((s) => s.editorMode);
+  // Side-panel visibility flags are read here for the EditorSidePanel
+  // render guard. The toolbar reads its own copies for button state.
+  const wikilinksOpen = useEditorStore((s) => s.wikilinksOpen);
+  const historyOpen = useEditorStore((s) => s.historyOpen);
+  const outlineOpen = useEditorStore((s) => s.outlineOpen);
+  const compareState = useEditorStore((s) => s.compareState);
+  const clearCompare = useEditorStore((s) => s.clearCompare);
+  const activeTab = tabs.find((t) => t.path === activeTabPath);
+  const sidePanelVisible = wikilinksOpen || historyOpen;
+  const isDiffMode = compareState !== null;
+
+  // Save UX state for the toolbar Save button. The keyboard shortcut
+  // path (Ctrl+S in useKeyboardShortcuts) doesn't surface progress or
+  // failure to the user — the floating toolbar is the place to show it.
+  const { saveFile } = useFileOperations();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const handleSave = async () => {
+    if (!activeTab || !activeTab.dirty || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await saveFile(activeTab.path, activeTab.content);
+    } catch (err) {
+      setSaveError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Save As — writes a copy to a user-chosen path that may be outside the
+  // library. Tab content is already DFD-stripped at the store boundary.
+  const [savedAsPath, setSavedAsPath] = useState<string | null>(null);
+  const handleSaveAs = async () => {
+    // Viewer tabs carry content: '' — the window-event path (Ctrl+Shift+S)
+    // bypasses the render branch below and would write an empty file.
+    if (!activeTab || activeTab.viewerKind) return;
+    setSaveError(null);
+    let chosen: string | null;
+    try {
+      chosen = await saveDialog({
+        title: 'Save As',
+        defaultPath: activeTab.title,
+        filters: [
+          { name: 'Markdown', extensions: ['md'] },
+          { name: 'All files', extensions: ['*'] },
+        ],
+      });
+    } catch (err) {
+      setSaveError(String(err));
+      return;
+    }
+    if (!chosen) return;
+    try {
+      await invoke('save_file_external', {
+        path: chosen,
+        content: activeTab.content,
+      });
+      setSavedAsPath(chosen);
+      window.setTimeout(() => setSavedAsPath((p) => (p === chosen ? null : p)), 3000);
+    } catch (err) {
+      setSaveError(`Save As failed: ${err}`);
+    }
+  };
+
+  // Clear diff view when tab changes or closes
+  useEffect(() => {
+    if (compareState && activeTabPath !== compareState.path) {
+      clearCompare();
+    }
+  }, [activeTabPath, compareState, clearCompare]);
+
+  // Wire Ctrl+Shift+S → handleSaveAs. Defined later in this component;
+  // we attach the listener on every render so it always sees the
+  // freshest activeTab via closure. The event is fired from
+  // useKeyboardShortcuts so the dialog + toast UX is consistent
+  // between keyboard and toolbar.
+  useEffect(() => {
+    const onSaveAs = () => { void handleSaveAs(); };
+    window.addEventListener('marvelous:save-as', onSaveAs);
+    return () => window.removeEventListener('marvelous:save-as', onSaveAs);
+  });
+
+  if (!activeTab) {
+    return (
+      <div className="h-full bg-[var(--color-bg-editor)] flex items-center justify-center text-[11px] text-[var(--color-text-muted)]">
+        Select a file to edit
+      </div>
+    );
+  }
+
+  // Viewer tabs (pdf/html) render an iframe pane and nothing else — this
+  // early return structurally suppresses the externally-modified banner,
+  // outline bar, editor toolbar, save-as toast, and side panel.
+  if (activeTab.viewerKind) {
+    return <ViewerPane tab={activeTab} />;
+  }
+
+  const isReadOnly = false;
+
+  // Externally-modified banner — shown when another tool rewrites the
+  // on-disk file under an open tab. Without this banner, the user
+  // silently overwrites those changes on next save. Two reload modes
+  // via reloadTab and markExternallyResolved respectively.
+  const handleReloadFromDisk = async () => {
+    if (!activeTab) return;
+    try {
+      // reloadTab strips DFD layers at the store boundary.
+      const content = await invoke<string>('read_file', { path: activeTab.path });
+      useEditorStore.getState().reloadTab(activeTab.path, content);
+    } catch (err) {
+      setSaveError(`Reload failed: ${err}`);
+    }
+  };
+
+  return (
+    <div className="h-full bg-[var(--color-bg-editor)] flex flex-col">
+      {activeTab.externallyModified && (
+        <div className={`px-3 py-1.5 border-b text-[10px] flex items-center gap-2
+          ${activeTab.dirty
+            ? 'bg-[var(--color-error)]/10 border-[var(--color-error)]/40 text-[var(--color-error)]'
+            : 'bg-[var(--color-warning)]/10 border-[var(--color-warning)]/40 text-[var(--color-warning)]'
+          }`}>
+          <RefreshCw size={11} className="shrink-0" />
+          <span className="flex-1">
+            <span className="font-medium">File changed on disk</span>
+            <span className="ml-2 text-[var(--color-text-muted)] not-italic">
+              {activeTab.dirty
+                ? 'You have unsaved changes — Reload will discard your edits.'
+                : 'Another tool wrote new content.'}
+            </span>
+          </span>
+          <button
+            onClick={() => { void handleReloadFromDisk(); }}
+            className="px-2 py-0.5 text-[10px] rounded-[var(--radius-sm)] bg-[var(--color-bg-hover)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-active)] cursor-pointer transition-colors"
+            title="Replace tab content with the on-disk version"
+          >
+            Reload
+          </button>
+          <button
+            onClick={() => useEditorStore.getState().markExternallyResolved(activeTab.path)}
+            className="px-2 py-0.5 text-[10px] rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] cursor-pointer transition-colors"
+            title="Dismiss this banner — the next Save will overwrite the on-disk version"
+          >
+            Keep mine
+          </button>
+        </div>
+      )}
+
+      {/* Editor + internal sidebar */}
+      <div className="flex-1 overflow-hidden flex">
+        {/* Left outline bar — navigation within the file (sibling of the editor
+            column, outside ResizablePanels so mode switches don't remount it). */}
+        {outlineOpen && <OutlineBar content={activeTab.content} />}
+        {/* Editor column */}
+        <div className="flex-1 overflow-hidden flex flex-col">
+          <div className="flex-1 overflow-hidden relative flex">
+          {/* Main content: DiffPane when comparing, ResizablePanels otherwise */}
+          {isDiffMode ? (
+            <DiffPane compare={compareState} />
+          ) : (
+            <ResizablePanels
+              editorMode={editorMode}
+              isReadOnly={isReadOnly}
+              content={activeTab.content}
+            />
+          )}
+
+          {/* Floating toolbar — extracted to EditorToolbar.tsx so the
+              ui-registry editor-toolbar entry resolves to a real
+              consumed symbol (rule-12 spec↔code drift). */}
+          <EditorToolbar
+            isReadOnly={isReadOnly}
+            dirty={!!activeTab.dirty}
+            saving={saving}
+            saveError={saveError}
+            onSave={() => { void handleSave(); }}
+            onSaveAs={() => { void handleSaveAs(); }}
+          />
+
+          {/* Save As confirmation toast — auto-hides after 3s. */}
+          {savedAsPath && (
+            <div
+              className="absolute top-12 right-2 z-10 flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--color-bg-secondary)] border border-[var(--color-success)]/40 rounded-[var(--radius-md)] shadow-md text-[10px] text-[var(--color-text-secondary)] max-w-[400px]"
+              title={savedAsPath}
+            >
+              <Check size={11} className="shrink-0 text-[var(--color-success)]" />
+              <span className="truncate">Saved to {savedAsPath}</span>
+            </div>
+          )}
+          </div>
+
+        </div>
+
+        {/* Wikilinks + git history side panel — independent toggles, stack vertically */}
+        {sidePanelVisible && activeTab && (
+          <EditorSidePanel filePath={activeTab.path} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// --- Resizable Editor/Preview/Chat Panels ---
+
+interface ResizablePanelsProps {
+  editorMode: 'edit' | 'live' | 'split' | 'preview';
+  isReadOnly: boolean;
+  content: string;
+}
+
+function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  // Store panel sizes as fractions (0-1). Null means recalculate from panel count.
+  const [sizes, setSizes] = useState<number[] | null>(null);
+  const [previewCtx, setPreviewCtx] = useState<{ x: number; y: number } | null>(null);
+  const activeTabPath = useEditorStore((s) => s.activeTabPath);
+
+  // Split-mode scroll lock — when on, scrolling either pane proportionally
+  // scrolls the other. Editor scroller = the live CM view's scrollDOM (via the
+  // shared ref); preview scroller = the overflow-auto wrapper below. A re-entry
+  // guard stops the A→B→A feedback loop. Phase 14.3 Track 5b.
+  const previewScrollerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollLock, setScrollLock] = useState(false);
+  const syncingRef = useRef(false);
+
+  useEffect(() => {
+    if (!scrollLock || editorMode !== 'split') return;
+    const preview = previewScrollerRef.current;
+    if (!preview) return;
+
+    let editorScroller: HTMLElement | null = null;
+    let raf = 0;
+    const syncFromTo = (from: HTMLElement, to: HTMLElement) => {
+      const fromMax = from.scrollHeight - from.clientHeight;
+      const toMax = to.scrollHeight - to.clientHeight;
+      if (fromMax <= 0) return;
+      to.scrollTop = (from.scrollTop / fromMax) * toMax;
+    };
+    const onEditorScroll = () => {
+      if (syncingRef.current || !editorScroller) return;
+      syncingRef.current = true;
+      syncFromTo(editorScroller, preview);
+      requestAnimationFrame(() => { syncingRef.current = false; });
+    };
+    const onPreviewScroll = () => {
+      if (syncingRef.current || !editorScroller) return;
+      syncingRef.current = true;
+      syncFromTo(preview, editorScroller);
+      requestAnimationFrame(() => { syncingRef.current = false; });
+    };
+    const attach = () => {
+      editorScroller = getActiveEditorView()?.scrollDOM ?? null;
+      if (!editorScroller) { raf = requestAnimationFrame(attach); return; } // CM mounts async
+      editorScroller.addEventListener('scroll', onEditorScroll, { passive: true });
+      preview.addEventListener('scroll', onPreviewScroll, { passive: true });
+    };
+    attach();
+
+    return () => {
+      cancelAnimationFrame(raf);
+      editorScroller?.removeEventListener('scroll', onEditorScroll);
+      preview.removeEventListener('scroll', onPreviewScroll);
+    };
+  }, [scrollLock, editorMode]);
+
+  // Determine which panels are visible (fixed order: edit/live, preview, chat).
+  // Live mode mounts the editor with the live-preview plugin under a DISTINCT
+  // panel id so panelKey changes and React remounts with the new extension set
+  // (Track 5d — without the distinct id the plugin would never toggle on).
+  const panels: { id: string; render: () => React.ReactNode }[] = [];
+  if (editorMode === 'live') {
+    panels.push({ id: 'live', render: () => <div className="h-full overflow-auto"><MarkdownEditor readOnly={isReadOnly} livePreview /></div> });
+  } else if (editorMode === 'edit' || editorMode === 'split') {
+    panels.push({ id: 'edit', render: () => <div className="h-full overflow-auto"><MarkdownEditor readOnly={isReadOnly} /></div> });
+  }
+  if (editorMode === 'split' || editorMode === 'preview') {
+    panels.push({ id: 'preview', render: () => (
+      <div
+        ref={previewScrollerRef}
+        className="h-full overflow-auto"
+        onContextMenu={(e) => { e.preventDefault(); setPreviewCtx({ x: e.clientX, y: e.clientY }); }}
+      >
+        <MarkdownPreview content={content} />
+      </div>
+    ) });
+  }
+  // Default to even split when panel count changes
+  const panelCount = panels.length;
+  const effectiveSizes = (sizes && sizes.length === panelCount) ? sizes : panels.map(() => 1 / panelCount);
+
+  const handleDrag = useCallback((dividerIndex: number) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+    const containerWidth = container.offsetWidth;
+    const startX = e.clientX;
+    const startSizes = [...effectiveSizes];
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = (ev.clientX - startX) / containerWidth;
+      const newSizes = [...startSizes];
+      const minFraction = 80 / containerWidth; // 80px min
+
+      newSizes[dividerIndex] = Math.max(minFraction, startSizes[dividerIndex] + delta);
+      newSizes[dividerIndex + 1] = Math.max(minFraction, startSizes[dividerIndex + 1] - delta);
+
+      // Normalize
+      const total = newSizes.reduce((a, b) => a + b, 0);
+      setSizes(newSizes.map(s => s / total));
+    };
+
+    const onUp = () => {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+    };
+
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+  }, [effectiveSizes]);
+
+  // Reset sizes when panel configuration changes
+  const panelKey = panels.map(p => p.id).join('-');
+
+  if (panels.length === 0) {
+    return <div className="flex-1" />;
+  }
+
+  return (
+    <div ref={containerRef} key={panelKey} className="relative group flex-1 h-full overflow-hidden flex">
+      {/* Split-mode scroll-lock toggle — hover-revealed (stays lit when on). */}
+      {panels.length > 1 && (
+        <button
+          onClick={() => setScrollLock((v) => !v)}
+          title={scrollLock
+            ? 'Scroll lock on — editor & preview scroll together'
+            : 'Scroll lock off — click to sync scrolling'}
+          className={`absolute top-2 left-1/2 -translate-x-1/2 z-10 flex items-center justify-center w-6 h-6 rounded-full border backdrop-blur-sm cursor-pointer transition-opacity ${
+            scrollLock
+              ? 'opacity-100 bg-[var(--color-accent-muted)] border-[var(--color-accent)]/40 text-[var(--color-accent)]'
+              : 'opacity-0 group-hover:opacity-100 bg-[var(--color-bg-secondary)]/90 border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+          }`}
+        >
+          {scrollLock ? <Lock size={12} /> : <Unlock size={12} />}
+        </button>
+      )}
+      {panels.map((panel, i) => (
+        <div key={panel.id} className="flex h-full" style={{ width: `${effectiveSizes[i] * 100}%` }}>
+          <div className={`flex-1 min-w-0 h-full ${panel.id === 'chat' ? 'overflow-auto' : 'overflow-hidden'}`}>
+            {panel.render()}
+          </div>
+          {i < panels.length - 1 && (
+            <div
+              onPointerDown={handleDrag(i)}
+              className="w-1 h-full shrink-0 cursor-col-resize bg-[var(--color-border)] hover:bg-[var(--color-accent)] transition-colors"
+            />
+          )}
+        </div>
+      ))}
+
+      {/* Preview right-click context menu */}
+      {previewCtx && (
+        <UniversalContextMenu x={previewCtx.x} y={previewCtx.y} onClose={() => setPreviewCtx(null)}
+          items={[
+            { label: 'Copy', icon: Copy, action: () => {
+              const sel = window.getSelection()?.toString();
+              if (sel) navigator.clipboard.writeText(sel);
+            }},
+            { label: 'Select All', icon: MousePointer, action: () => {
+              const previewEl = containerRef.current?.querySelector('.prose-custom');
+              if (previewEl) {
+                const range = document.createRange();
+                range.selectNodeContents(previewEl);
+                const sel = window.getSelection();
+                sel?.removeAllRanges();
+                sel?.addRange(range);
+              }
+            }},
+            { label: '', action: () => {}, divider: true },
+            { label: 'Open Target Folder', icon: ExternalLink, action: () => {
+              if (activeTabPath) invoke('reveal_in_explorer', { path: activeTabPath });
+            }},
+          ]}
+        />
+      )}
+    </div>
+  );
+}

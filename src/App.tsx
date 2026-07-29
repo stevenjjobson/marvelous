@@ -1,0 +1,151 @@
+import { useEffect } from 'react';
+import { FolderOpen, FolderTree, HardDrive } from 'lucide-react';
+import { EditorPane } from './components/editor/EditorPane';
+import { EditorTabs } from './components/editor/EditorTabs';
+import { FileTree } from './components/sidebar/FileTree';
+import { ExplorerTree } from './components/sidebar/ExplorerTree';
+import { Header } from './components/shell/Header';
+import { StatusBar } from './components/shell/StatusBar';
+import { Titlebar } from './components/shell/Titlebar';
+import { useAppStore } from './stores/appStore';
+import { useEditorStore } from './stores/editorStore';
+import { useWorkspaceStore } from './stores/workspaceStore';
+import { useFileOperations } from './hooks/useFileOperations';
+import { chooseFolder } from './lib/config';
+
+// Side-by-side badge toggle at the top of the sidebar: the workspace's own
+// markdown tree vs a lazy Windows-style Explorer rooted at the user folder.
+function SidebarModeToggle() {
+  const mode = useWorkspaceStore((s) => s.sidebarMode);
+  const setMode = useWorkspaceStore((s) => s.setSidebarMode);
+  const workspace = useWorkspaceStore((s) => s.workspace);
+
+  const badge = (
+    active: boolean,
+    onClick: () => void,
+    icon: React.ReactNode,
+    label: string,
+    title: string,
+  ) => (
+    <button
+      onClick={onClick}
+      title={title}
+      className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[10px] rounded-full cursor-pointer transition-colors
+        ${active
+          ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
+          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
+        }`}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="flex items-center gap-1 p-1.5 border-b border-[var(--color-border)] shrink-0">
+      {badge(
+        mode === 'workspace',
+        () => setMode('workspace'),
+        <FolderTree size={11} />,
+        workspace ? workspace.name : 'Workspace',
+        'Workspace markdown tree',
+      )}
+      {badge(
+        mode === 'explorer',
+        () => setMode('explorer'),
+        <HardDrive size={11} />,
+        'Explorer',
+        'Browse from your user folder — right-click a folder to open it as the workspace',
+      )}
+    </div>
+  );
+}
+
+function SidebarBody() {
+  const mode = useWorkspaceStore((s) => s.sidebarMode);
+  return mode === 'explorer' ? <ExplorerTree /> : <FileTree />;
+}
+
+function EmptyState() {
+  const openWorkspaceAndRemember = useWorkspaceStore((s) => s.openWorkspaceAndRemember);
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center gap-3 text-[var(--color-text-muted)]">
+      <FolderOpen size={40} strokeWidth={1.2} />
+      <p className="text-[13px]">Open a folder to start reading markdown.</p>
+      <button
+        onClick={() => {
+          void chooseFolder().then((chosen) => {
+            if (chosen) void openWorkspaceAndRemember(chosen);
+          });
+        }}
+        className="px-3 py-1.5 text-[12px] rounded-[var(--radius-md)] bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)] cursor-pointer transition-colors"
+      >
+        Open Folder
+      </button>
+      <p className="text-[10px] max-w-[360px] text-center leading-relaxed">
+        If the folder is a git repository, Marvelous keeps version history:
+        every save is committed, and you can compare or revert past versions.
+      </p>
+    </div>
+  );
+}
+
+export default function App() {
+  const workspace = useWorkspaceStore((s) => s.workspace);
+  const tabs = useEditorStore((s) => s.tabs);
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
+  const headerCollapsed = useAppStore((s) => s.headerCollapsed);
+  const { saveFile } = useFileOperations();
+
+  // Ctrl+S save / Ctrl+Shift+S save-as, app-wide.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          window.dispatchEvent(new Event('marvelous:save-as'));
+          return;
+        }
+        const s = useEditorStore.getState();
+        const tab = s.tabs.find((t) => t.path === s.activeTabPath);
+        if (tab?.dirty) void saveFile(tab.path, tab.content);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saveFile]);
+
+  return (
+    <div className="h-full flex flex-col">
+      <Titlebar />
+      {!headerCollapsed && <Header />}
+      <div className="flex-1 flex overflow-hidden">
+        {workspace ? (
+          <>
+            {!sidebarCollapsed && (
+              <aside className="w-[230px] shrink-0 flex flex-col bg-[var(--color-bg-secondary)] border-r border-[var(--color-border)]">
+                <SidebarModeToggle />
+                <SidebarBody />
+              </aside>
+            )}
+            <main className="flex-1 flex flex-col overflow-hidden">
+              <EditorTabs />
+              <div className="flex-1 overflow-hidden">
+                {tabs.length > 0 ? (
+                  <EditorPane />
+                ) : (
+                  <div className="h-full flex items-center justify-center text-[11px] text-[var(--color-text-muted)]">
+                    Select a file from the sidebar.
+                  </div>
+                )}
+              </div>
+            </main>
+          </>
+        ) : (
+          <EmptyState />
+        )}
+      </div>
+      <StatusBar />
+    </div>
+  );
+}

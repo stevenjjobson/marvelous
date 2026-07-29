@@ -1,0 +1,131 @@
+import { create } from 'zustand';
+import type { ThemeName } from '../lib/types';
+
+interface AppState {
+  theme: ThemeName;
+  // Typography overrides — null means "use the theme default for this slot".
+  uiFont: string | null;
+  editorFont: string | null;
+  previewFont: string | null;
+  editorLigatures: boolean;
+  // Per-region scale (1.0 = 100%). Editor uses CSS font-size; preview uses
+  // CSS `zoom`.
+  editorScale: number;
+  previewScale: number;
+  // Editor gutter-column visibility cycle: 0 = both shown, 1 = hide line
+  // numbers, 2 = hide lint column, 3 = hide both.
+  gutterVisibility: number;
+  sidebarCollapsed: boolean;
+  /** Hides the header row (repo pins + git badge) for non-users of it. */
+  headerCollapsed: boolean;
+  /** VS Code-style minimap in the CM editor panes. */
+  minimapEnabled: boolean;
+
+  setTheme: (theme: ThemeName) => void;
+  setUiFont: (font: string | null) => void;
+  setEditorFont: (font: string | null) => void;
+  setPreviewFont: (font: string | null) => void;
+  setEditorLigatures: (enabled: boolean) => void;
+  setEditorScale: (scale: number) => void;
+  setPreviewScale: (scale: number) => void;
+  setGutterVisibility: (v: number) => void;
+  toggleSidebar: () => void;
+  toggleHeader: () => void;
+  toggleMinimap: () => void;
+}
+
+function applyFontVar(name: '--font-ui' | '--font-editor' | '--font-preview', value: string | null) {
+  if (value && value.trim()) {
+    document.documentElement.style.setProperty(name, value);
+  } else {
+    document.documentElement.style.removeProperty(name);
+  }
+}
+
+function applyRegionScaleVar(region: 'editor' | 'preview', scale: number) {
+  const safe = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
+  if (region === 'editor') {
+    // 13px is the editor's base font-size baked into MarkdownEditor's theme.
+    document.documentElement.style.setProperty('--editor-font-size', `${(13 * safe).toFixed(2)}px`);
+  } else {
+    document.documentElement.style.setProperty('--preview-zoom', String(safe));
+  }
+}
+
+function applyLigatures(enabled: boolean) {
+  if (enabled) {
+    document.documentElement.style.setProperty('--editor-font-features', '"calt", "liga", "dlig"');
+    document.documentElement.style.setProperty('--editor-font-variant-ligatures', 'contextual common-ligatures discretionary-ligatures');
+  } else {
+    document.documentElement.style.setProperty('--editor-font-features', '"calt" 0, "liga" 0');
+    document.documentElement.style.setProperty('--editor-font-variant-ligatures', 'none');
+  }
+}
+
+export const useAppStore = create<AppState>((set) => ({
+  theme: (localStorage.getItem('marvelous-theme') as ThemeName) || 'dark-2026',
+  uiFont: null,
+  editorFont: null,
+  previewFont: null,
+  editorLigatures: false,
+  editorScale: 1.0,
+  previewScale: 1.0,
+  gutterVisibility: (() => {
+    const raw = parseInt(localStorage.getItem('marvelous-gutter-visibility') ?? '0', 10);
+    return Number.isInteger(raw) && raw >= 0 && raw <= 3 ? raw : 0;
+  })(),
+  sidebarCollapsed: localStorage.getItem('marvelous-sidebar-collapsed') === 'true',
+  headerCollapsed: localStorage.getItem('marvelous-header-collapsed') === 'true',
+  minimapEnabled: localStorage.getItem('marvelous-minimap') !== 'false',
+
+  setTheme: (theme) => {
+    localStorage.setItem('marvelous-theme', theme);
+    document.documentElement.dataset.theme = theme;
+    set({ theme });
+  },
+
+  setUiFont: (font) => {
+    applyFontVar('--font-ui', font);
+    set({ uiFont: font });
+  },
+  setEditorFont: (font) => {
+    applyFontVar('--font-editor', font);
+    set({ editorFont: font });
+  },
+  setPreviewFont: (font) => {
+    applyFontVar('--font-preview', font);
+    set({ previewFont: font });
+  },
+  setEditorLigatures: (enabled) => {
+    applyLigatures(enabled);
+    set({ editorLigatures: enabled });
+  },
+  setEditorScale: (scale) => {
+    applyRegionScaleVar('editor', scale);
+    set({ editorScale: scale });
+  },
+  setPreviewScale: (scale) => {
+    applyRegionScaleVar('preview', scale);
+    set({ previewScale: scale });
+  },
+  setGutterVisibility: (v) => {
+    localStorage.setItem('marvelous-gutter-visibility', String(v));
+    set({ gutterVisibility: v });
+  },
+
+  toggleSidebar: () => togglePersisted('marvelous-sidebar-collapsed', 'sidebarCollapsed'),
+  toggleHeader: () => togglePersisted('marvelous-header-collapsed', 'headerCollapsed'),
+  toggleMinimap: () => togglePersisted('marvelous-minimap', 'minimapEnabled'),
+}));
+
+// One shared localStorage-persisted boolean toggle for the three flags above.
+function togglePersisted(
+  storageKey: string,
+  prop: 'sidebarCollapsed' | 'headerCollapsed' | 'minimapEnabled',
+) {
+  useAppStore.setState((state) => {
+    const next = !state[prop];
+    localStorage.setItem(storageKey, String(next));
+    return { [prop]: next } as Partial<AppState>;
+  });
+}

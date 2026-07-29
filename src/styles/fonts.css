@@ -1,0 +1,46 @@
+/*
+ * Bundled Nerd Fonts.
+ *
+ * Files live in src/assets/fonts/ and are downloaded by
+ * scripts/download-fonts.mjs from the upstream Nerd Fonts release.
+ *
+ * Only the Regular weight is bundled to keep the install footprint small;
+ * the browser synthesises bold and italic. All four are NerdFontMono variants
+ * (single-width icon glyphs) so they remain truly monospaced — important for
+ * a code editor.
+ *
+ * Family names below match what users see in the typography picker, NOT the
+ * raw filename. Keep them in sync with FONT_OPTIONS in SettingsPanel.tsx.
+ */
+
+@font-face {
+  font-family: 'JetBrains Mono NF';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'FiraCode NF';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/FiraCodeNerdFontMono-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'CaskaydiaCove NF';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/CaskaydiaCoveNerdFontMono-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'MesloLGS NF';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/MesloLGSNerdFontMono-Regular.ttf') format('truetype');
+}
