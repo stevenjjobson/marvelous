@@ -2,6 +2,8 @@
 
 A fast, standalone desktop markdown reader/editor with git-aware version history.
 
+![Marvelous — live markdown rendering with outline, wikilinks, per-file git history, and minimap](docs/screenshot.png)
+
 Open any folder of markdown files and read or edit them with:
 
 - **Four modes** — source edit, live preview (Obsidian-style inline render), split, and preview
