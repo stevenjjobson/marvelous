@@ -1,6 +1,6 @@
 import {
   Code, BookOpen, Columns2, Eye, GitBranch, Link, Map, X,
-  Save, Loader2, AlertCircle, FileDown, ListTree, Type, Check,
+  Save, Loader2, AlertCircle, FileDown, ListTree, Type, Check, StickyNote,
 } from 'lucide-react';
 import { useState, useRef, useEffect, Fragment } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -87,6 +87,79 @@ function FontMenu() {
   );
 }
 
+// Save-with-note popover: the note becomes the save's history entry in
+// place of the derived "Update <file>" (delta annotation; naming a whole
+// version is the close guard's checkpoint field). Rendered only when the
+// workspace is a git repo — without history a note has nowhere to live.
+function SaveNoteButton({ disabled, onSaveWithNote }: {
+  disabled: boolean;
+  onSaveWithNote: (note: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const submit = () => {
+    const trimmed = note.trim();
+    if (!trimmed) return;
+    setOpen(false);
+    setNote('');
+    onSaveWithNote(trimmed);
+  };
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        title={disabled ? 'Save with a note — nothing unsaved' : 'Save with a note'}
+        onClick={() => setOpen((o) => !o)}
+        disabled={disabled}
+        className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
+          ${open
+            ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
+            : disabled
+              ? 'text-[var(--color-text-muted)] opacity-40'
+              : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
+          }`}
+      >
+        <StickyNote size={12} />
+      </button>
+      {open && (
+        <div className="absolute top-full right-0 mt-1.5 z-20 w-[240px] p-1.5 flex items-center gap-1.5 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg">
+          <input
+            autoFocus
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+            placeholder="What changed?"
+            className="flex-1 min-w-0 px-1.5 py-1 text-[11px] rounded-[var(--radius-sm)] bg-[var(--color-bg-primary)] border border-[var(--color-border)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]"
+          />
+          <button
+            onClick={submit}
+            disabled={!note.trim()}
+            className="px-2 py-1 text-[11px] rounded-[var(--radius-sm)] bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)] cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          >
+            Save
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Floating toolbar inside EditorPane.
 // Adapts to two modes: normal editing (mode buttons + side-panel toggles
 // + save cluster + Save As) and diff view (commit labels + close).
@@ -101,6 +174,8 @@ export interface EditorToolbarProps {
   saving: boolean;
   saveError: string | null;
   onSave: () => void;
+  /** Save with a user note — the note becomes this save's history entry. */
+  onSaveWithNote: (note: string) => void;
   onSaveAs: () => void;
 }
 
@@ -119,6 +194,7 @@ export function EditorToolbar({
   saving,
   saveError,
   onSave,
+  onSaveWithNote,
   onSaveAs,
 }: EditorToolbarProps) {
   const editorMode = useEditorStore((s) => s.editorMode);
@@ -282,6 +358,12 @@ export function EditorToolbar({
             >
               <Save size={12} />
             </button>
+          )}
+          {gitAvailable && (
+            <SaveNoteButton
+              disabled={isReadOnly || !dirty || saving}
+              onSaveWithNote={onSaveWithNote}
+            />
           )}
           <button
             title="Save As… (Ctrl+Shift+S)"

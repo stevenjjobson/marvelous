@@ -20,6 +20,11 @@ interface AppState {
   headerCollapsed: boolean;
   /** VS Code-style minimap in the CM editor panes. */
   minimapEnabled: boolean;
+  /** Close-guard modal: window close was intercepted over dirty tabs. While
+   *  true the modal owns the close flow — the close-requested handler
+   *  preventDefaults everything (Alt+F4 spam mid-save must not destroy
+   *  under a pending save/checkpoint). */
+  closeGuardOpen: boolean;
 
   setTheme: (theme: ThemeName) => void;
   setUiFont: (font: string | null) => void;
@@ -32,6 +37,7 @@ interface AppState {
   toggleSidebar: () => void;
   toggleHeader: () => void;
   toggleMinimap: () => void;
+  setCloseGuardOpen: (open: boolean) => void;
 }
 
 function applyFontVar(name: '--font-ui' | '--font-editor' | '--font-preview', value: string | null) {
@@ -77,6 +83,7 @@ export const useAppStore = create<AppState>((set) => ({
   sidebarCollapsed: localStorage.getItem('marvelous-sidebar-collapsed') === 'true',
   headerCollapsed: localStorage.getItem('marvelous-header-collapsed') === 'true',
   minimapEnabled: localStorage.getItem('marvelous-minimap') !== 'false',
+  closeGuardOpen: false,
 
   setTheme: (theme) => {
     localStorage.setItem('marvelous-theme', theme);
@@ -116,6 +123,7 @@ export const useAppStore = create<AppState>((set) => ({
   toggleSidebar: () => togglePersisted('marvelous-sidebar-collapsed', 'sidebarCollapsed'),
   toggleHeader: () => togglePersisted('marvelous-header-collapsed', 'headerCollapsed'),
   toggleMinimap: () => togglePersisted('marvelous-minimap', 'minimapEnabled'),
+  setCloseGuardOpen: (open) => set({ closeGuardOpen: open }),
 }));
 
 // One shared localStorage-persisted boolean toggle for the three flags above.

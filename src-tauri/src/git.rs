@@ -68,16 +68,25 @@ fn signature() -> Result<Signature<'static>, AppError> {
 /// Stage one file and commit with a descriptive message. Returns the short
 /// commit hash. When the staged tree matches the parent commit's tree, no
 /// commit is created and the parent's short hash is returned (empty-commit
-/// guard, batch-safe).
-pub fn auto_commit(repo: &Repository, file_path: &str, action: &str) -> Result<String, AppError> {
+/// guard, batch-safe). A non-empty `note` (user-supplied "save with note")
+/// replaces the derived message — same ledger shape, articulate entry.
+pub fn auto_commit(
+    repo: &Repository,
+    file_path: &str,
+    action: &str,
+    note: Option<&str>,
+) -> Result<String, AppError> {
     let root = repo_root(repo)?;
     let rel_path = make_relative(file_path, &root);
 
-    let message = match action {
-        "create" => format!("Create {}", rel_path),
-        "delete" => format!("Delete {}", rel_path),
-        "revert" => format!("Revert {}", rel_path),
-        _ => format!("Update {}", rel_path),
+    let message = match note.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => match action {
+            "create" => format!("Create {}", rel_path),
+            "delete" => format!("Delete {}", rel_path),
+            "revert" => format!("Revert {}", rel_path),
+            _ => format!("Update {}", rel_path),
+        },
     };
 
     let sig = signature()?;
@@ -110,6 +119,35 @@ pub fn auto_commit(repo: &Repository, file_path: &str, action: &str) -> Result<S
     };
 
     Ok(format!("{:.7}", oid))
+}
+
+/// Annotated checkpoint tag at HEAD (`marvelous/checkpoint-<stamp>`) — the
+/// write half of the meaning-above-the-ledger model: a user-supplied name
+/// for the current version, added without touching commit history. Returns
+/// the tag name, or None when HEAD is unborn (a commitless repo has no
+/// version to name — never an error, closing must not fail over git state).
+/// Same-second name collisions retry with a numeric suffix; an existing
+/// checkpoint is never overwritten.
+pub fn checkpoint(repo: &Repository, description: &str) -> Result<Option<String>, AppError> {
+    let target = match repo.head().ok().and_then(|h| h.peel_to_commit().ok()) {
+        Some(c) => c,
+        None => return Ok(None),
+    };
+    let sig = signature()?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    for attempt in 0..10u32 {
+        let name = if attempt == 0 {
+            format!("marvelous/checkpoint-{}", stamp)
+        } else {
+            format!("marvelous/checkpoint-{}-{}", stamp, attempt + 1)
+        };
+        match repo.tag(&name, target.as_object(), &sig, description, false) {
+            Ok(_) => return Ok(Some(name)),
+            Err(e) if e.code() == git2::ErrorCode::Exists => continue,
+            Err(e) => return Err(git_err(e)),
+        }
+    }
+    Err(AppError::Git("checkpoint tag name exhausted retries".into()))
 }
 
 fn commit_touches_file(commit: &git2::Commit, rel_path: &str) -> bool {
@@ -276,7 +314,7 @@ pub fn revert_file_to_commit(
     let full_path = root.join(&rel_path);
     fs::write(&full_path, blob.content())?;
 
-    auto_commit(repo, file_path, "revert")?;
+    auto_commit(repo, file_path, "revert", None)?;
     Ok(())
 }
 

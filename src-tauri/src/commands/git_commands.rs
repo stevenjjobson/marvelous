@@ -35,16 +35,35 @@ pub fn git_status_for_path(path: String) -> Result<Option<GitStatus>, AppError> 
 }
 
 /// Commit a saved file. Returns the short hash, or None when the workspace
-/// has no repo (deliberate no-op — never auto-init).
+/// has no repo (deliberate no-op — never auto-init). `note` is the optional
+/// user-supplied "save with note" text; when present it becomes the commit
+/// message in place of the derived one.
 #[tauri::command]
 pub fn git_auto_commit(
     state: State<AppState>,
     path: String,
     action: String,
+    note: Option<String>,
 ) -> Result<Option<String>, AppError> {
     let ws = state.workspace_path()?;
     match git::open_repo(&ws) {
-        Ok(repo) => Ok(Some(git::auto_commit(&repo, &path, &action)?)),
+        Ok(repo) => Ok(Some(git::auto_commit(&repo, &path, &action, note.as_deref())?)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Name the current version: annotated checkpoint tag at HEAD (close-guard
+/// "name this version"). None when the workspace has no repo or no commits
+/// yet — the same silent no-op contract as git_auto_commit (closing must
+/// never fail because git is absent).
+#[tauri::command]
+pub fn git_checkpoint(
+    state: State<AppState>,
+    description: String,
+) -> Result<Option<String>, AppError> {
+    let ws = state.workspace_path()?;
+    match git::open_repo(&ws) {
+        Ok(repo) => git::checkpoint(&repo, &description),
         Err(_) => Ok(None),
     }
 }

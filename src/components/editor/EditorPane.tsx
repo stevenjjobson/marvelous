@@ -37,12 +37,12 @@ export function EditorPane() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const handleSave = async () => {
+  const handleSave = async (note?: string) => {
     if (!activeTab || !activeTab.dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      await saveFile(activeTab.path, activeTab.content);
+      await saveFile(activeTab.path, activeTab.content, note ? { note } : undefined);
     } catch (err) {
       setSaveError(String(err));
     } finally {
@@ -197,6 +197,7 @@ export function EditorPane() {
             saving={saving}
             saveError={saveError}
             onSave={() => { void handleSave(); }}
+            onSaveWithNote={(note) => { void handleSave(note); }}
             onSaveAs={() => { void handleSaveAs(); }}
           />
 

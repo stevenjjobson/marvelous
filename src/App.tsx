@@ -4,6 +4,7 @@ import { EditorPane } from './components/editor/EditorPane';
 import { EditorTabs } from './components/editor/EditorTabs';
 import { FileTree } from './components/sidebar/FileTree';
 import { ExplorerTree } from './components/sidebar/ExplorerTree';
+import { CloseGuard } from './components/shell/CloseGuard';
 import { Header } from './components/shell/Header';
 import { StatusBar } from './components/shell/StatusBar';
 import { Titlebar } from './components/shell/Titlebar';
@@ -146,6 +147,7 @@ export default function App() {
         )}
       </div>
       <StatusBar />
+      <CloseGuard />
     </div>
   );
 }

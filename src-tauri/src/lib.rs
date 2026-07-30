@@ -73,6 +73,7 @@ pub fn run() {
             git_commands::git_repo_log,
             git_commands::git_commit_details,
             git_commands::git_auto_commit,
+            git_commands::git_checkpoint,
             git_commands::git_file_history,
             git_commands::git_file_at_commit,
             git_commands::git_file_diff,

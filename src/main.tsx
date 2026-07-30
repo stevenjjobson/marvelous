@@ -7,6 +7,7 @@ import { useAppStore } from './stores/appStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
 import { markConfigHydrated, configHydrated } from './lib/hydration';
 import { drainLaunchFiles, initSystemOpenListener } from './lib/open-from-system';
+import { initCloseGuard } from './lib/close-guard';
 import type { ThemeName } from './lib/types';
 
 // Entry module — editing this file forces a full vite reload (useful when a
@@ -50,6 +51,9 @@ void (async () => {
 // Module scope, not a React effect — StrictMode would double-register.
 initSystemOpenListener();
 void configHydrated.then(() => drainLaunchFiles());
+
+// Close interception (dirty-tab guard) — same module-scope rule.
+initCloseGuard();
 
 // Repo-monitor refresh wiring (pin-list subscription + focus listener)
 // lives in workspaceStore next to refreshPinStatuses — hydration's
