@@ -5,6 +5,7 @@ import { yaml } from '@codemirror/lang-yaml';
 import { EditorView, Decoration, type DecorationSet, WidgetType, hoverTooltip, gutter, GutterMarker, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { search } from '@codemirror/search';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree, foldable, foldedRanges, foldEffect, unfoldEffect, codeFolding } from '@codemirror/language';
 import { layoutMinimap } from './minimap';
 import { tags as t } from '@lezer/highlight';
@@ -112,6 +113,11 @@ export const editorTheme = EditorView.theme({
   '.cm-searchMatch.cm-searchMatch-selected': {
     backgroundColor: 'var(--color-accent-muted)',
     outline: '1px solid var(--color-accent)',
+  },
+  // Passive same-word highlight (highlightSelectionMatches) — deliberately weaker
+  // than real search hits so it never competes with .cm-searchMatch.
+  '.cm-selectionMatch': {
+    backgroundColor: 'color-mix(in srgb, var(--color-accent) 14%, transparent)',
   },
   // ── Search panel (Ctrl+F) controls — theme-aware ──
   // CM's base theme styles .cm-textfield / .cm-button for a LIGHT editor (white inputs, gray
@@ -1526,6 +1532,14 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
 // ViewPlugin instantiates per view. Toggled via appStore.minimapEnabled.
 const minimapExtension = layoutMinimap();
 
+// Explicit search config, two jobs: pins the Ctrl+F panel to the TOP (the
+// default bottom slot collides with the status bar / save panel; the
+// .cm-panels-top border is already themed) and makes the search state
+// field present from mount, so the minimap's marker channel can read it
+// deterministically instead of waiting for openSearchPanel's appendConfig.
+// The keymap itself still comes from basicSetup's searchKeymap.
+const searchConfig = search({ top: true });
+
 /** language-data description matching a file's name, or null when the file
  *  has no registered language. Drives the lazy document-level parser for
  *  'code' tabs; the same `languages` array already powers fenced-block
@@ -1546,6 +1560,7 @@ export function buildMarkdownExtensions(
     // NO lineWrapping (IDE convention; also keeps the minimap overlay
     // exact — it assumes one canvas row per doc line).
     return [
+      searchConfig,
       editorTheme,
       syntaxHighlighting(markdownHighlightStyle),
       codeFolding(),
@@ -1561,6 +1576,7 @@ export function buildMarkdownExtensions(
     // comment / number / bool / propertyName) are exactly what the yaml
     // grammar emits, so the per-theme syntax palette applies unchanged.
     return [
+      searchConfig,
       yaml(),
       EditorView.lineWrapping,
       editorTheme,
@@ -1571,6 +1587,7 @@ export function buildMarkdownExtensions(
     ];
   }
   return [
+    searchConfig,
     // codeLanguages lazy-loads the matching sub-language parser per fenced
     // block (```ts, ```rust, …) so embedded code emits keyword/string/comment
     // tags that the HighlightStyle (Track 5a) colors — editor parity with the

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { openSearchPanel } from '@codemirror/search';
 import { FolderOpen, FolderTree, HardDrive } from 'lucide-react';
 import { EditorPane } from './components/editor/EditorPane';
 import { EditorTabs } from './components/editor/EditorTabs';
@@ -12,6 +13,7 @@ import { useAppStore } from './stores/appStore';
 import { useEditorStore } from './stores/editorStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
 import { chooseFolder } from './lib/config';
+import { getActiveEditorView } from './components/editor/editorViewRef';
 
 // Side-by-side badge toggle at the top of the sidebar: the workspace's own
 // markdown tree vs a lazy Windows-style Explorer rooted at the user folder.
@@ -97,7 +99,9 @@ export default function App() {
   const headerCollapsed = useAppStore((s) => s.headerCollapsed);
 
   // Ctrl+S opens the save panel (visible-impact save); Ctrl+S again while
-  // it is open confirms instantly. Ctrl+Shift+S = save-as. App-wide.
+  // it is open confirms instantly. Ctrl+Shift+S = save-as. Ctrl+F opens
+  // in-document search from anywhere the editor's own keymap can't reach.
+  // App-wide.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
@@ -116,6 +120,43 @@ export default function App() {
         }
         const tab = s.tabs.find((t) => t.path === s.activeTabPath);
         if (tab?.dirty && !tab.viewerKind) s.setSavePanelOpen(true);
+        return;
+      }
+      // Ctrl+F: CM's own searchKeymap handles it when the editor is focused
+      // (arrives here defaultPrevented). This branch covers the rest —
+      // preview mode (no CM mounted: steer to live, then open) and focus
+      // elsewhere (sidebar etc.: open on the active view directly).
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'f' || e.key === 'F')) {
+        if (e.defaultPrevented) return;
+        // Native find-in-field behavior stays native in text inputs.
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        const s = useEditorStore.getState();
+        const tab = s.tabs.find((tb) => tb.path === s.activeTabPath);
+        // Compare mode: the diff panes carry their own search when focused.
+        if (s.compareState !== null || !tab || tab.viewerKind) return;
+        e.preventDefault();
+        if (s.editorMode === 'preview') {
+          // Preview renders no editor — steer to live (session-only), then
+          // wait out the async CM mount (capped so a failed mount can't
+          // leave an immortal rAF loop).
+          s.setEditorMode('live');
+          let tries = 0;
+          const attach = () => {
+            const v = getActiveEditorView();
+            if (v?.dom.isConnected) {
+              try { openSearchPanel(v); } catch { /* fail-soft */ }
+              return;
+            }
+            if (++tries < 60) requestAnimationFrame(attach);
+          };
+          requestAnimationFrame(attach);
+          return;
+        }
+        const v = getActiveEditorView();
+        if (v) {
+          try { openSearchPanel(v); } catch { /* fail-soft */ }
+        }
       }
     };
     window.addEventListener('keydown', onKey);

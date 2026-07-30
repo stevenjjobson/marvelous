@@ -1,4 +1,5 @@
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
 import type { Extension } from '@codemirror/state';
 
 /**
@@ -23,6 +24,8 @@ const GUTTER_W = 4;
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
+const SEARCH_LANE_W = 4; // right-edge tick lane (diff owns the left strip)
+const MAX_SEARCH_MATCHES = 2000; // ticks saturate visually long before this
 
 export interface MinimapSpec {
   /** 1-based doc lines to mark changed (diff view). */
@@ -87,7 +90,26 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       update(u: ViewUpdate) {
         if (u.docChanged) this.scheduleBars(true); // debounce while typing
         else if (u.geometryChanged) this.scheduleBars(false);
+        else if (this.searchStateChanged(u)) this.scheduleBars(false);
         else if (u.viewportChanged) this.scheduleOverlay();
+      }
+
+      /** Search transactions (query edits, panel toggle, findNext moving the
+       *  selection) change none of doc/geometry/viewport — detect them here.
+       *  Gated on panel-open: getSearchQuery falls back to a selection-derived
+       *  defaultQuery when the search field is absent, which must never drive
+       *  repaints (ordinary editing stays zero-cost). */
+      searchStateChanged(u: ViewUpdate): boolean {
+        try {
+          const was = searchPanelOpen(u.startState);
+          const is = searchPanelOpen(u.state);
+          if (was !== is) return true; // ticks appear/vanish with the panel
+          if (!is) return false;
+          if (u.selectionSet) return true; // active-match band follows findNext
+          return !getSearchQuery(u.startState).eq(getSearchQuery(u.state));
+        } catch {
+          return false; // fail-soft — never white-screen the editor
+        }
       }
 
       /** Content CSS px -> panel CSS px. Always-fit: whole doc on the panel. */
@@ -147,6 +169,12 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const textColor = style.color;
         const accent = style.getPropertyValue('--color-accent').trim() || textColor;
         const changeColor = style.getPropertyValue(colorVar).trim() || accent;
+        // Search marks: hue alone can't carry a 4px tick, so the channel is
+        // built on luminance — warning is the amber family in all 12 themes,
+        // bright against every accent and bg (the overview-ruler convention),
+        // and while matches show, the texture below is dimmed so the marks
+        // win by contrast of context, not color trivia.
+        const searchColor = style.getPropertyValue('--color-warning').trim() || accent;
 
         const left = GUTTER_W + 3;
         const drawable = W - left - 4;
@@ -167,8 +195,47 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           ctx.fillRect(0, y, GUTTER_W, h);
         }
 
+        // Search matches — panel-open gated (same reason as searchStateChanged:
+        // the defaultQuery selection fallback must never paint). The active
+        // match gets a full-width wash UNDER the text, same layering as the
+        // diff bands; every match collects a tick for the right-edge lane,
+        // drawn AFTER the text so dense texture can't bury it. The lane's
+        // 4px is free by construction: word runs end at W-4, diff owns the
+        // left strip.
+        let searchTicks: { y: number; h: number }[] = [];
+        try {
+          if (searchPanelOpen(view.state)) {
+            const query = getSearchQuery(view.state);
+            if (query.search && query.valid) {
+              const sel = view.state.selection.main;
+              const cursor = query.getCursor(view.state) as Iterator<{ from: number; to: number }>;
+              let guard = 0; // absolute cycle cap — pathological regexps
+              for (let step = cursor.next(); !step.done; step = cursor.next()) {
+                if (searchTicks.length >= MAX_SEARCH_MATCHES || ++guard > 10000) break;
+                const { from, to } = step.value;
+                if (from === to) continue; // zero-length regexp match (a*) — no tick
+                const block = view.lineBlockAt(from);
+                const y = block.top * k;
+                const h = Math.max(2, block.height * k);
+                searchTicks.push({ y, h });
+                if (from === sel.from && to === sel.to) {
+                  ctx.globalAlpha = 0.18;
+                  ctx.fillStyle = searchColor;
+                  ctx.fillRect(GUTTER_W, y, W - GUTTER_W, h);
+                }
+              }
+            }
+          }
+        } catch {
+          searchTicks = []; // fail-soft — a bad query must never break the minimap
+        }
+        ctx.globalAlpha = 1;
+
         // Word-run texture: each whitespace-separated run at its true
-        // column — the canvas shows the document's actual shape.
+        // column — the canvas shows the document's actual shape. Faded
+        // while search matches are showing (headings included — that is
+        // what keeps them from competing with the marks).
+        const dim = searchTicks.length > 0 ? 0.35 : 1;
         for (let i = 1; i <= doc.lines; i++) {
           const line = doc.line(i);
           const text = line.text;
@@ -178,7 +245,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const h = Math.max(1, block.height * k - 0.6);
           const isHeading = /^#{1,6}\s/.test(text);
           ctx.fillStyle = isHeading ? accent : textColor;
-          ctx.globalAlpha = isHeading ? 0.85 : 0.42;
+          ctx.globalAlpha = (isHeading ? 0.85 : 0.42) * dim;
           let run = -1;
           const limit = Math.min(text.length, 160);
           for (let c = 0; c <= limit; c++) {
@@ -193,6 +260,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           }
         }
         ctx.globalAlpha = 1;
+
+        // Search tick lane — opaque, on top of everything.
+        ctx.fillStyle = searchColor;
+        for (const t of searchTicks) ctx.fillRect(W - SEARCH_LANE_W, t.y, SEARCH_LANE_W, t.h);
       }
 
       panelY(e: MouseEvent): number {

@@ -37,6 +37,16 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[
     ],
   },
   {
+    title: 'Search',
+    rows: [
+      { keys: ['Ctrl', 'F'], label: 'Find in document (opens the editor from preview)' },
+      { keys: ['Enter'], label: 'Next match (in the search field)' },
+      { keys: ['Shift', 'Enter'], label: 'Previous match' },
+      { keys: ['F3'], label: 'Next match' },
+      { keys: ['Esc'], label: 'Close search' },
+    ],
+  },
+  {
     title: 'Everywhere',
     rows: [
       { keys: ['Esc'], label: 'Close panel, dialog, or menu' },
