@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Keyboard, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
@@ -15,6 +15,97 @@ import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { persistConfigPatch } from '../../lib/config';
 import { THEMES } from '../../lib/themes';
 import type { ThemeName } from '../../lib/types';
+
+// Keyboard-shortcuts reference — status-bar far right, opens upward.
+// Lists only shortcuts that actually exist; extend alongside new bindings.
+const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
+  {
+    title: 'Saving',
+    rows: [
+      { keys: ['Ctrl', 'S'], label: 'Save — opens the save panel' },
+      { keys: ['Ctrl', 'S'], label: 'Save again while open — saves instantly' },
+      { keys: ['Enter'], label: 'Confirm save (in the panel)' },
+      { keys: ['Ctrl', 'Shift', 'S'], label: 'Save As…' },
+    ],
+  },
+  {
+    title: 'Editing',
+    rows: [
+      { keys: ['Ctrl', 'Z'], label: 'Undo' },
+      { keys: ['Ctrl', 'Y'], label: 'Redo' },
+      { keys: ['[', '['], label: 'Link to another note (autocomplete)' },
+    ],
+  },
+  {
+    title: 'Everywhere',
+    rows: [
+      { keys: ['Esc'], label: 'Close panel, dialog, or menu' },
+    ],
+  },
+];
+
+function KeyboardShortcuts() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const kbd = (k: string, i: number) => (
+    <kbd
+      key={i}
+      className="px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]"
+    >
+      {k}
+    </kbd>
+  );
+
+  return (
+    <div ref={ref} className="relative shrink-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        title="Keyboard shortcuts"
+        className={`p-0.5 rounded-[var(--radius-sm)] cursor-pointer transition-colors
+          ${open
+            ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
+            : 'hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]'
+          }`}
+      >
+        <Keyboard size={12} />
+      </button>
+      {open && (
+        <div className="absolute bottom-full right-0 mb-1.5 z-30 w-[280px] p-3 flex flex-col gap-2.5 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl">
+          {SHORTCUT_GROUPS.map((g) => (
+            <div key={g.title} className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase tracking-wider text-[var(--color-text-muted)] font-medium">
+                {g.title}
+              </span>
+              {g.rows.map((r, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <span className="flex items-center gap-0.5 shrink-0 w-[84px]">
+                    {r.keys.map(kbd)}
+                  </span>
+                  <span className="text-[10px] text-[var(--color-text-secondary)]">{r.label}</span>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function StatusBar() {
   const tabs = useEditorStore((s) => s.tabs);
@@ -84,6 +175,7 @@ export function StatusBar() {
           </option>
         ))}
       </select>
+      <KeyboardShortcuts />
     </div>
   );
 }
