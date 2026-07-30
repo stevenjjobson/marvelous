@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { persistConfigPatch } from '../lib/config';
-import type { DirEntry, FileNode, GitStatus, MarkdownFileEntry, WorkspaceInfo } from '../lib/types';
+import type { DirEntry, FileNode, GitStatus, MarkdownFileEntry, RecordingMode, WorkspaceInfo } from '../lib/types';
 
 export type SidebarMode = 'workspace' | 'explorer';
 
@@ -33,6 +33,15 @@ interface WorkspaceState {
    *  not probed yet; null = not a git repo. Event-driven refresh only —
    *  no polling timers (behaviour.md rule). */
   pinStatuses: Record<string, GitStatus | null>;
+  /** Per-repo recording mode, keyed by GitStatus.repo_root (worktrees key
+   *  separately by design — each is its own deliberate choice). Absent key
+   *  = not yet chosen; the save panel's tab defaults through
+   *  lastRecordingMode and the choice is written by the first save.
+   *  Persisted as config.recording_modes. */
+  recordingModes: Record<string, RecordingMode>;
+  /** Default tab for repos with no stored mode: the mode last saved-with
+   *  anywhere. Persisted as config.last_recording_mode. */
+  lastRecordingMode: RecordingMode | null;
 
   openWorkspace: (path: string) => Promise<void>;
   /** openWorkspace + persist as config.last_workspace for next launch. */
@@ -53,6 +62,12 @@ interface WorkspaceState {
   setPinnedWorkspaces: (paths: string[]) => void;
   addPinnedWorkspace: (path: string) => void;
   removePinnedWorkspace: (path: string) => void;
+  /** Hydration only — replaces state without persisting. */
+  setRecordingModes: (modes: Record<string, RecordingMode>, last: RecordingMode | null) => void;
+  /** Record the mode a save actually used for one repo root and persist
+   *  the FULL map (config merge is shallow — never patch one key blindly)
+   *  plus the global last-used default. */
+  setRecordingMode: (repoRoot: string, mode: RecordingMode) => void;
   /** Probe git state for pins. Full sweep by default; pass a file path to
    *  probe only the pins containing it (the post-save case). Fired on
    *  pin-list changes (store subscription below), window focus, workspace
@@ -84,6 +99,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   favorites: [],
   pinnedWorkspaces: [],
   pinStatuses: {},
+  recordingModes: {},
+  lastRecordingMode: null,
 
   openWorkspace: async (path: string) => {
     const workspace = await invoke<WorkspaceInfo>('open_workspace', { path });
@@ -259,6 +276,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const next = get().pinnedWorkspaces.filter((p) => p !== path);
     set({ pinnedWorkspaces: next });
     void persistConfigPatch({ pinned_workspaces: next });
+  },
+
+  setRecordingModes: (modes, last) => set({ recordingModes: modes, lastRecordingMode: last }),
+
+  setRecordingMode: (repoRoot, mode) => {
+    const next = { ...get().recordingModes, [repoRoot]: mode };
+    set({ recordingModes: next, lastRecordingMode: mode });
+    void persistConfigPatch({ recording_modes: next, last_recording_mode: mode });
   },
 
   refreshPinStatuses: async (onlyContaining?: string) => {

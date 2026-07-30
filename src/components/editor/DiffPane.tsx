@@ -1,5 +1,4 @@
 import { useRef, useMemo, useCallback } from 'react';
-import { diffLines } from 'diff';
 import CodeMirror from '@uiw/react-codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView, Decoration, type DecorationSet, ViewPlugin, type ViewUpdate } from '@codemirror/view';
@@ -8,7 +7,7 @@ import { layoutMinimap } from './minimap';
 import { editorLanguageForPath, type CompareState } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
 import { editorTheme } from './MarkdownEditor';
-import { normalizeEol, stripDfdLayers } from '../../lib/dfd';
+import { cleanForDiff, computeLineDiff } from '../../lib/diff';
 
 // ── Module-level constants (never recreated) ──
 
@@ -34,35 +33,8 @@ const baseExtensions: Extension[] = [
   diffColors,
 ];
 
-// ── Diff computation ──
-
-/** Positional line diff via jsdiff's Myers algorithm. */
-function computeLineDiff(a: string, b: string): { aChanged: Set<number>; bChanged: Set<number> } {
-  const aChanged = new Set<number>();
-  const bChanged = new Set<number>();
-  let aLine = 1;
-  let bLine = 1;
-  for (const part of diffLines(a, b)) {
-    const count = part.count ?? 0;
-    if (part.removed) {
-      for (let i = 0; i < count; i++) aChanged.add(aLine + i);
-      aLine += count;
-    } else if (part.added) {
-      for (let i = 0; i < count; i++) bChanged.add(bLine + i);
-      bLine += count;
-    } else {
-      aLine += count;
-      bLine += count;
-    }
-  }
-  return { aChanged, bChanged };
-}
-
-// Compare HUMAN content only: strip DFD layers (the git-blob side never
-// crosses the tab boundary, so it arrives raw) and normalize EOL — an
-// edited tab is LF while blobs may be CRLF; unnormalized, every line
-// diffs as changed.
-const clean = (s: string) => normalizeEol(stripDfdLayers(s));
+// ── Diff computation: shared helpers in src/lib/diff.ts (also used by the
+// save panel's impact line, so both surfaces agree on cleaning). ──
 
 function makeDiffPlugin(changedLines: Set<number>, cssClass: string) {
   const deco = Decoration.line({ class: cssClass });
@@ -100,8 +72,8 @@ export function DiffPane({ compare }: { compare: CompareState }) {
   const rightViewRef = useRef<EditorView | null>(null);
   const syncing = useRef(false);
 
-  const toContent = useMemo(() => clean(compare.toContent), [compare.toContent]);
-  const fromContent = useMemo(() => clean(compare.fromContent), [compare.fromContent]);
+  const toContent = useMemo(() => cleanForDiff(compare.toContent), [compare.toContent]);
+  const fromContent = useMemo(() => cleanForDiff(compare.fromContent), [compare.fromContent]);
 
   // Compute diff line sets
   const { aChanged, bChanged } = useMemo(

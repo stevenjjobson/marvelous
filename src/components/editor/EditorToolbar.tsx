@@ -1,13 +1,13 @@
 import {
   Code, BookOpen, Columns2, Eye, GitBranch, Link, Map, X,
-  Save, Loader2, AlertCircle, FileDown, ListTree, Type, Check, StickyNote,
+  Save, FileDown, ListTree, Type, Check,
 } from 'lucide-react';
 import { useState, useRef, useEffect, Fragment } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, editorLanguageForPath, modeDisabledFor } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { FONT_OPTIONS } from '../../lib/fonts';
+import { persistConfigPatch } from '../../lib/config';
 import type { EditorMode } from '../../lib/types';
 
 // Editor slot offers mono + theme-default fonts (proportional/serif are awkward for
@@ -40,12 +40,9 @@ function FontMenu() {
   const pick = async (value: string | null) => {
     setEditorFont(value);
     setOpen(false);
-    try {
-      const current = await invoke<Record<string, unknown>>('load_config');
-      await invoke('save_config', { config: { ...current, editor_font: value } });
-    } catch (err) {
-      console.error('Failed to persist editor font:', err);
-    }
+    // Serialized helper — an inline load/save here can race other config
+    // writers (e.g. a recording-mode choice) and resurrect stale keys.
+    await persistConfigPatch({ editor_font: value });
   };
 
   return (
@@ -87,95 +84,17 @@ function FontMenu() {
   );
 }
 
-// Save-with-note popover: the note becomes the save's history entry in
-// place of the derived "Update <file>" (delta annotation; naming a whole
-// version is the close guard's checkpoint field). Rendered only when the
-// workspace is a git repo — without history a note has nowhere to live.
-function SaveNoteButton({ disabled, onSaveWithNote }: {
-  disabled: boolean;
-  onSaveWithNote: (note: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [note, setNote] = useState('');
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  const submit = () => {
-    const trimmed = note.trim();
-    if (!trimmed) return;
-    setOpen(false);
-    setNote('');
-    onSaveWithNote(trimmed);
-  };
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        title={disabled ? 'Save with a note — nothing unsaved' : 'Save with a note'}
-        onClick={() => setOpen((o) => !o)}
-        disabled={disabled}
-        className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
-          ${open
-            ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
-            : disabled
-              ? 'text-[var(--color-text-muted)] opacity-40'
-              : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
-          }`}
-      >
-        <StickyNote size={12} />
-      </button>
-      {open && (
-        <div className="absolute top-full right-0 mt-1.5 z-20 w-[240px] p-1.5 flex items-center gap-1.5 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg">
-          <input
-            autoFocus
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-            placeholder="What changed?"
-            className="flex-1 min-w-0 px-1.5 py-1 text-[11px] rounded-[var(--radius-sm)] bg-[var(--color-bg-primary)] border border-[var(--color-border)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]"
-          />
-          <button
-            onClick={submit}
-            disabled={!note.trim()}
-            className="px-2 py-1 text-[11px] rounded-[var(--radius-sm)] bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)] cursor-pointer disabled:opacity-40 disabled:cursor-default"
-          >
-            Save
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // Floating toolbar inside EditorPane.
 // Adapts to two modes: normal editing (mode buttons + side-panel toggles
 // + save cluster + Save As) and diff view (commit labels + close).
-// Visual state for the Save cluster is owned by the parent EditorPane —
-// the parent runs the save flow and owns saving / saveError lifetimes.
+// The Save button opens the SavePanel (visible-impact save flow) — save
+// execution, progress, and errors live in the panel, not here.
 // editorMode + side-panel toggles + diff state read directly from the
 // editor store; the toolbar is a thin presentational layer above them.
 
 export interface EditorToolbarProps {
   isReadOnly: boolean;
   dirty: boolean;
-  saving: boolean;
-  saveError: string | null;
-  onSave: () => void;
-  /** Save with a user note — the note becomes this save's history entry. */
-  onSaveWithNote: (note: string) => void;
   onSaveAs: () => void;
 }
 
@@ -191,10 +110,6 @@ const modes: { mode: EditorMode; icon: typeof Code; label: string; divider?: boo
 export function EditorToolbar({
   isReadOnly,
   dirty,
-  saving,
-  saveError,
-  onSave,
-  onSaveWithNote,
   onSaveAs,
 }: EditorToolbarProps) {
   const editorMode = useEditorStore((s) => s.editorMode);
@@ -324,47 +239,23 @@ export function EditorToolbar({
             </button>
           )}
           <div className="w-px h-3 bg-[var(--color-border)]" />
-          {/* Save cluster — icon color encodes state. */}
-          {saveError ? (
-            <button
-              title={`Save failed: ${saveError} — click to retry`}
-              onClick={onSave}
-              disabled={isReadOnly || saving}
-              className="flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] text-[var(--color-error)] hover:bg-[var(--color-bg-hover)] cursor-pointer disabled:opacity-30"
-            >
-              <AlertCircle size={12} />
-            </button>
-          ) : saving ? (
-            <span
-              title="Saving…"
-              className="flex items-center px-1.5 py-1 text-[10px] text-[var(--color-accent)]"
-            >
-              <Loader2 size={12} className="animate-spin" />
-            </span>
-          ) : (
-            <button
-              title={
-                isReadOnly ? 'Read-only — saving disabled'
-                : dirty ? 'Save (Ctrl+S)'
-                : 'No unsaved changes'
-              }
-              onClick={onSave}
-              disabled={isReadOnly || !dirty}
-              className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
-                ${dirty && !isReadOnly
-                  ? 'text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)]'
-                  : 'text-[var(--color-text-muted)] opacity-40'
-                }`}
-            >
-              <Save size={12} />
-            </button>
-          )}
-          {gitAvailable && (
-            <SaveNoteButton
-              disabled={isReadOnly || !dirty || saving}
-              onSaveWithNote={onSaveWithNote}
-            />
-          )}
+          {/* Save — opens the SavePanel (visible-impact save flow). */}
+          <button
+            title={
+              isReadOnly ? 'Read-only — saving disabled'
+              : dirty ? 'Save (Ctrl+S)'
+              : 'No unsaved changes'
+            }
+            onClick={() => useEditorStore.getState().setSavePanelOpen(!useEditorStore.getState().savePanelOpen)}
+            disabled={isReadOnly || !dirty}
+            className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
+              ${dirty && !isReadOnly
+                ? 'text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)]'
+                : 'text-[var(--color-text-muted)] opacity-40'
+              }`}
+          >
+            <Save size={12} />
+          </button>
           <button
             title="Save As… (Ctrl+Shift+S)"
             onClick={onSaveAs}

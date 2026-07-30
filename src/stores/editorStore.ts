@@ -84,6 +84,9 @@ interface EditorState {
   // derives the active-section highlight from it. Phase 14.3 Track 5b.
   editorTopLine: number;
   compareState: CompareState | null;
+  /** Save panel (Ctrl+S / toolbar Save): visible-impact save flow. Global
+   *  so the App-level keyboard handler can open/confirm it. */
+  savePanelOpen: boolean;
 
   openFile: (tab: EditorTab) => void;
   closeTab: (path: string) => void;
@@ -101,6 +104,7 @@ interface EditorState {
   setEditorTopLine: (line: number) => void;
   setCompareState: (state: CompareState | null) => void;
   clearCompare: () => void;
+  setSavePanelOpen: (open: boolean) => void;
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -118,6 +122,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   outlineOpen: false,
   editorTopLine: 0,
   compareState: null,
+  savePanelOpen: false,
 
   openFile: (tab) => {
     // Mode steering (modeOverrideFor) runs on BOTH branches — re-activating an
@@ -216,4 +221,5 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setEditorTopLine: (line) => set({ editorTopLine: line }),
   setCompareState: (state) => set({ compareState: state }),
   clearCompare: () => set({ compareState: null }),
+  setSavePanelOpen: (open) => set({ savePanelOpen: open }),
 }));

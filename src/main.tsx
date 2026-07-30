@@ -34,6 +34,19 @@ void (async () => {
         cfg.pinned_workspaces.filter((p): p is string => typeof p === 'string'),
       );
     }
+    // Before openWorkspace: the save panel must never see an empty map for
+    // an already-chosen repo (it would fall back to the default tab).
+    {
+      const modes: Record<string, 'record' | 'manual'> = {};
+      if (cfg.recording_modes && typeof cfg.recording_modes === 'object' && !Array.isArray(cfg.recording_modes)) {
+        for (const [root, mode] of Object.entries(cfg.recording_modes as Record<string, unknown>)) {
+          if (mode === 'record' || mode === 'manual') modes[root] = mode;
+        }
+      }
+      const last = cfg.last_recording_mode === 'record' || cfg.last_recording_mode === 'manual'
+        ? cfg.last_recording_mode : null;
+      useWorkspaceStore.getState().setRecordingModes(modes, last);
+    }
     if (typeof cfg.last_workspace === 'string' && cfg.last_workspace) {
       await useWorkspaceStore.getState().openWorkspace(cfg.last_workspace);
     }

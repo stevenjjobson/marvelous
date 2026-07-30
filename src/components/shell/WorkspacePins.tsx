@@ -28,7 +28,8 @@ function StateDot({ status }: { status: GitStatus | null | undefined }) {
 
 function monitorTitle(path: string, status: GitStatus | null | undefined): string {
   if (!status) return `${path} — not a git repo`;
-  return `${path} — ${status.branch}, ${
+  // (worktree) makes two worktrees of one repo read as distinct monitors.
+  return `${path} — ${status.branch}${status.is_worktree ? ' (worktree)' : ''}, ${
     status.is_clean ? 'clean' : `${status.uncommitted_count} uncommitted`
   }`;
 }

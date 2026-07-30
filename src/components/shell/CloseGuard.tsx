@@ -21,7 +21,16 @@ export function CloseGuard() {
 function CloseGuardModal() {
   const setOpen = useAppStore((s) => s.setCloseGuardOpen);
   const tabs = useEditorStore((s) => s.tabs);
-  const hasGit = useWorkspaceStore((s) => s.workspace?.git != null);
+  const workspace = useWorkspaceStore((s) => s.workspace);
+  const recordingModes = useWorkspaceStore((s) => s.recordingModes);
+  const hasGit = workspace?.git != null;
+  // Per-repo recording mode: 'record' versions the exit saves + offers the
+  // checkpoint name; 'manual' (or not-yet-chosen — fail-safe: never write
+  // history uninvited) saves plainly.
+  const repoRoot = workspace?.git?.repo_root;
+  const mode = repoRoot ? recordingModes[repoRoot] : undefined;
+  const recording = hasGit && mode === 'record';
+  const undecided = hasGit && mode === undefined;
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +59,7 @@ function CloseGuardModal() {
       // Sequential, commits awaited: destroy() must not run over an
       // in-flight commit, and concurrent commits race each other on HEAD.
       for (const t of dirtyTabs) {
-        await saveFile(t.path, t.content, { awaitCommit: true });
+        await saveFile(t.path, t.content, { awaitCommit: true, commit: recording });
       }
     } catch (err) {
       // A failed save is blocking — the window stays open. Discard stays
@@ -60,7 +69,7 @@ function CloseGuardModal() {
       return;
     }
     const description = name.trim();
-    if (hasGit && description) {
+    if (recording && description) {
       // Checkpoint failure never blocks closing.
       try { await invoke('git_checkpoint', { description }); } catch {}
     }
@@ -97,7 +106,13 @@ function CloseGuardModal() {
             ))}
           </ul>
 
-          {hasGit && (
+          {undecided && (
+            <p className="text-[10px] text-[var(--color-text-muted)]">
+              No version will be recorded — versioning isn't set up for this folder yet.
+            </p>
+          )}
+
+          {recording && (
             <label className="flex flex-col gap-1">
               <span className="text-[11px] text-[var(--color-text-muted)]">
                 Name this version (optional)

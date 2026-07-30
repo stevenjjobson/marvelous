@@ -44,4 +44,4 @@ Built with Tauri 2, React 19, CodeMirror 6, and git2 (libgit2).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Notable third-party components: Tauri (MIT/Apache-2.0), CodeMirror 6 (MIT), jsdiff (BSD-3-Clause), highlight.js (BSD-3-Clause), mermaid (MIT), and libgit2 (GPLv2 with Linking Exception, linked via the git2 crate). Bundled fonts are covered by their own licenses — see [src/assets/fonts/LICENSES.md](src/assets/fonts/LICENSES.md).
+MIT — see [LICENSE](LICENSE). Notable third-party components: Tauri (MIT/Apache-2.0), CodeMirror 6 (MIT), jsdiff (BSD-3-Clause), highlight.js (BSD-3-Clause), mermaid (MIT), and libgit2 (GPLv2 with Linking Exception, linked via the git2 crate). Bundled fonts are covered by their own licenses — see [src/assets/fonts/LICENSES.md](src/assets/fonts/LICENSES.md).        

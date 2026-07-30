@@ -6,7 +6,7 @@
 use tauri::State;
 
 use crate::error::AppError;
-use crate::git::{self, CommitDetails, GitLogEntry, GitStatus};
+use crate::git::{self, CommitDetails, CommitOutcome, GitLogEntry, GitStatus};
 use crate::state::AppState;
 
 /// Option-shaped status: None = workspace is not a git repo. The frontend
@@ -34,17 +34,17 @@ pub fn git_status_for_path(path: String) -> Result<Option<GitStatus>, AppError> 
     }
 }
 
-/// Commit a saved file. Returns the short hash, or None when the workspace
-/// has no repo (deliberate no-op — never auto-init). `note` is the optional
-/// user-supplied "save with note" text; when present it becomes the commit
-/// message in place of the derived one.
+/// Commit a saved file. Returns the honest outcome (committed vs unchanged
+/// no-op), or None when the workspace has no repo (deliberate — never
+/// auto-init). `note` is the optional user-supplied "save with note" text;
+/// when present it becomes the commit message in place of the derived one.
 #[tauri::command]
 pub fn git_auto_commit(
     state: State<AppState>,
     path: String,
     action: String,
     note: Option<String>,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<CommitOutcome>, AppError> {
     let ws = state.workspace_path()?;
     match git::open_repo(&ws) {
         Ok(repo) => Ok(Some(git::auto_commit(&repo, &path, &action, note.as_deref())?)),
@@ -135,13 +135,16 @@ pub fn git_diff_between(
     git::file_diff_between_commits(&repo, &path, &from_hash, &to_hash)
 }
 
+/// `commit: false` = manual recording mode — revert the bytes on disk
+/// without writing a revert entry to history.
 #[tauri::command]
 pub fn git_revert_file(
     state: State<AppState>,
     path: String,
     commit_hash: String,
+    commit: Option<bool>,
 ) -> Result<(), AppError> {
     let ws = state.workspace_path()?;
     let repo = git::open_repo(&ws)?;
-    git::revert_file_to_commit(&repo, &path, &commit_hash)
+    git::revert_file_to_commit(&repo, &path, &commit_hash, commit.unwrap_or(true))
 }

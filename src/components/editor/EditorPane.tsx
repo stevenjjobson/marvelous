@@ -5,6 +5,7 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { DiffPane } from './DiffPane';
 import { ViewerPane } from './ViewerPane';
 import { EditorToolbar } from './EditorToolbar';
+import { SavePanel } from './SavePanel';
 import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock } from 'lucide-react';
 import { EditorSidePanel } from './EditorSidePanel';
 import { OutlineBar } from './OutlineBar';
@@ -12,7 +13,6 @@ import { getActiveEditorView } from './editorViewRef';
 import { invoke } from '@tauri-apps/api/core';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
-import { useFileOperations } from '../../hooks/useFileOperations';
 
 
 export function EditorPane() {
@@ -30,25 +30,11 @@ export function EditorPane() {
   const sidePanelVisible = wikilinksOpen || historyOpen;
   const isDiffMode = compareState !== null;
 
-  // Save UX state for the toolbar Save button. The keyboard shortcut
-  // path (Ctrl+S in useKeyboardShortcuts) doesn't surface progress or
-  // failure to the user — the floating toolbar is the place to show it.
-  const { saveFile } = useFileOperations();
-  const [saving, setSaving] = useState(false);
+  // Save execution lives in SavePanel (visible-impact save flow). This
+  // local error slot covers the flows that DON'T go through the panel:
+  // Save As and reload-from-disk failures.
   const [saveError, setSaveError] = useState<string | null>(null);
-
-  const handleSave = async (note?: string) => {
-    if (!activeTab || !activeTab.dirty || saving) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await saveFile(activeTab.path, activeTab.content, note ? { note } : undefined);
-    } catch (err) {
-      setSaveError(String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const savePanelOpen = useEditorStore((s) => s.savePanelOpen);
 
   // Save As — writes a copy to a user-chosen path that may be outside the
   // library. Tab content is already DFD-stripped at the store boundary.
@@ -94,9 +80,9 @@ export function EditorPane() {
 
   // Wire Ctrl+Shift+S → handleSaveAs. Defined later in this component;
   // we attach the listener on every render so it always sees the
-  // freshest activeTab via closure. The event is fired from
-  // useKeyboardShortcuts so the dialog + toast UX is consistent
-  // between keyboard and toolbar.
+  // freshest activeTab via closure. The event is fired from the App-level
+  // keyboard handler so the dialog + toast UX is consistent between
+  // keyboard and toolbar.
   useEffect(() => {
     const onSaveAs = () => { void handleSaveAs(); };
     window.addEventListener('marvelous:save-as', onSaveAs);
@@ -177,9 +163,16 @@ export function EditorPane() {
         {/* Editor column */}
         <div className="flex-1 overflow-hidden flex flex-col">
           <div className="flex-1 overflow-hidden relative flex">
-          {/* Main content: DiffPane when comparing, ResizablePanels otherwise */}
+          {/* Main content: DiffPane when comparing, ResizablePanels otherwise.
+              toHash 'unsaved' = pending-changes compare from the save panel —
+              the right side is substituted with the LIVE buffer, so reopening
+              always shows the current unsaved state vs last-saved. */}
           {isDiffMode ? (
-            <DiffPane compare={compareState} />
+            <DiffPane
+              compare={compareState.toHash === 'unsaved'
+                ? { ...compareState, toContent: activeTab.content }
+                : compareState}
+            />
           ) : (
             <ResizablePanels
               editorMode={editorMode}
@@ -194,12 +187,24 @@ export function EditorPane() {
           <EditorToolbar
             isReadOnly={isReadOnly}
             dirty={!!activeTab.dirty}
-            saving={saving}
-            saveError={saveError}
-            onSave={() => { void handleSave(); }}
-            onSaveWithNote={(note) => { void handleSave(note); }}
             onSaveAs={() => { void handleSaveAs(); }}
           />
+
+          {/* Save panel — visible-impact save flow (Ctrl+S / toolbar Save). */}
+          {savePanelOpen && !isDiffMode && <SavePanel tab={activeTab} />}
+
+          {/* Save As / reload error toast. */}
+          {saveError && (
+            <div className="absolute top-12 right-2 z-10 flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--color-bg-secondary)] border border-[var(--color-error)]/40 rounded-[var(--radius-md)] shadow-md text-[10px] text-[var(--color-error)] max-w-[400px]">
+              <span className="truncate">{saveError}</span>
+              <button
+                onClick={() => setSaveError(null)}
+                className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* Save As confirmation toast — auto-hides after 3s. */}
           {savedAsPath && (

@@ -40,7 +40,21 @@ export interface GitStatus {
   is_clean: boolean;
   uncommitted_count: number;
   repo_root: string;
+  /** Linked `git worktree` checkout — saves land on ITS branch. */
+  is_worktree: boolean;
 }
+
+/** Mirror of Rust CommitOutcome — the honest result of a versioned save.
+ *  `unchanged` = empty-commit guard (content already matches history). */
+export interface CommitOutcome {
+  kind: 'committed' | 'unchanged';
+  short_hash: string;
+}
+
+/** Per-repository recording mode: 'record' = every save becomes a version
+ *  (knowledgebase persona); 'manual' = plain writes, history stays the
+ *  user's (coder persona). Absent from the map = not yet chosen. */
+export type RecordingMode = 'record' | 'manual';
 
 /** Mirror of Rust GitLogEntry. */
 export interface GitLogEntry {

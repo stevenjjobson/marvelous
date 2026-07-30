@@ -11,7 +11,6 @@ import { Titlebar } from './components/shell/Titlebar';
 import { useAppStore } from './stores/appStore';
 import { useEditorStore } from './stores/editorStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
-import { useFileOperations } from './hooks/useFileOperations';
 import { chooseFolder } from './lib/config';
 
 // Side-by-side badge toggle at the top of the sidebar: the workspace's own
@@ -96,25 +95,32 @@ export default function App() {
   const tabs = useEditorStore((s) => s.tabs);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const headerCollapsed = useAppStore((s) => s.headerCollapsed);
-  const { saveFile } = useFileOperations();
 
-  // Ctrl+S save / Ctrl+Shift+S save-as, app-wide.
+  // Ctrl+S opens the save panel (visible-impact save); Ctrl+S again while
+  // it is open confirms instantly. Ctrl+Shift+S = save-as. App-wide.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
+        // Key auto-repeat from a held Ctrl+S must not open-then-confirm
+        // before the user has seen anything.
+        if (e.repeat) return;
         if (e.shiftKey) {
           window.dispatchEvent(new Event('marvelous:save-as'));
           return;
         }
         const s = useEditorStore.getState();
+        if (s.savePanelOpen) {
+          window.dispatchEvent(new Event('marvelous:save-confirm'));
+          return;
+        }
         const tab = s.tabs.find((t) => t.path === s.activeTabPath);
-        if (tab?.dirty) void saveFile(tab.path, tab.content);
+        if (tab?.dirty && !tab.viewerKind) s.setSavePanelOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [saveFile]);
+  }, []);
 
   return (
     <div className="h-full flex flex-col">

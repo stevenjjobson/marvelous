@@ -267,7 +267,12 @@ function HistoryPanel({ filePath }: { filePath: string }) {
                 <button onClick={async () => {
                   if (!confirm(`Revert to ${c.short_hash}?`)) return;
                   try {
-                    await invoke('git_revert_file', { path: filePath, commitHash: c.hash });
+                    // Manual recording mode reverts the bytes without
+                    // writing a revert entry — history stays the user's.
+                    const ws = useWorkspaceStore.getState();
+                    const root = ws.workspace?.git?.repo_root;
+                    const record = root != null && ws.recordingModes[root] === 'record';
+                    await invoke('git_revert_file', { path: filePath, commitHash: c.hash, commit: record });
                     const content = await invoke<string>('read_file', { path: filePath });
                     useEditorStore.getState().reloadTab(filePath, content);
                   } catch (e) { console.error('Revert failed:', e); }
