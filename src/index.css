@@ -1,4 +1,9 @@
-@import "tailwindcss";
+/* source("./") scopes Tailwind's class scanning to src/ (all class names
+   live in .tsx here). Without it, v4 auto-detection registers EVERY
+   non-gitignored project file as a content source — so editing any
+   markdown in this repo (e.g. via Marvelous itself with the dev repo open
+   as workspace) forced a dev-server full page reload on save. */
+@import "tailwindcss" source("./");
 @import "./styles/fonts.css";
 @import "./styles/highlight.css";
 @import "./themes/forge-dark.css";
