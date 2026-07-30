@@ -7,7 +7,7 @@ import { layoutMinimap } from './minimap';
 import { editorLanguageForPath, type CompareState } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
 import { editorTheme } from './MarkdownEditor';
-import { cleanForDiff, computeLineDiff } from '../../lib/diff';
+import { cleanForDiff, computeLineDiff, computeLineMaps } from '../../lib/diff';
 
 // ── Module-level constants (never recreated) ──
 
@@ -19,6 +19,19 @@ const diffColors = EditorView.theme({
   },
   '.cm-diff-removed': {
     backgroundColor: 'color-mix(in srgb, var(--color-error) 12%, transparent)',
+  },
+  // Side-by-side alignment depends on both text surfaces being EQUAL width —
+  // wrapped prose re-wraps on any delta, so even unchanged paragraphs take
+  // different heights and the scroll sync/minimap math drifts. Two of the
+  // three width thieves are neutralized here: reserve the scrollbar gutter
+  // whether or not this pane overflows, and pin the line-number gutter so
+  // differing digit counts can't change the wrap width. (The third — the
+  // divider border — is a standalone element in the layout, not a border.)
+  '.cm-scroller': {
+    scrollbarGutter: 'stable',
+  },
+  '.cm-lineNumbers .cm-gutterElement': {
+    minWidth: '5ch',
   },
 });
 
@@ -80,6 +93,14 @@ export function DiffPane({ compare }: { compare: CompareState }) {
     () => computeLineDiff(toContent, fromContent),
     [toContent, fromContent]
   );
+  // Line-correspondence maps for scroll alignment — same Myers walk as the
+  // decorations, so "which line faces which" agrees with the green/red bands.
+  const lineMaps = useMemo(
+    () => computeLineMaps(toContent, fromContent),
+    [toContent, fromContent]
+  );
+  const lineMapsRef = useRef(lineMaps);
+  lineMapsRef.current = lineMaps;
 
   // Diff plugins + minimap ride the extensions prop — @uiw/react-codemirror
   // reconfigures the view itself whenever the prop identity changes
@@ -108,14 +129,50 @@ export function DiffPane({ compare }: { compare: CompareState }) {
   // their OWN scroll containers (height=100%, no outer overflow div) —
   // required for the minimap's click/drag-to-scroll, which writes
   // view.scrollDOM.scrollTop and no-ops if an ancestor scrolls instead.
+  //
+  // Anchored by DOCUMENT POSITION, not raw pixels: CM only measures lines
+  // it has rendered — off-screen wrapped-prose heights are estimates, each
+  // pane's estimate error accumulates differently with depth, and a raw
+  // scrollTop mirror reproduces that error as a misalignment that GROWS as
+  // you scroll (measured on ui.md, 2026-07-29). The top visible line maps
+  // through the diff's line-correspondence (NOT line N → line N — after an
+  // insertion/deletion every later line number shifts, and the naive map
+  // was measurably off by the delta from ~the first hunk down). Identical
+  // regions pin exactly; changed regions align to their counterpart hunk.
   const syncScroll = useCallback((from: 'left' | 'right') => {
     if (syncing.current) return;
     const src = from === 'left' ? leftViewRef.current : rightViewRef.current;
     const dst = from === 'left' ? rightViewRef.current : leftViewRef.current;
     if (!src || !dst) return;
     syncing.current = true;
-    dst.scrollDOM.scrollTop = src.scrollDOM.scrollTop;
-    requestAnimationFrame(() => { syncing.current = false; });
+    const anchor = () => {
+      try {
+        // Live read each pass — the user may still be scrolling src.
+        const top = src.scrollDOM.scrollTop;
+        const block = src.lineBlockAtHeight(top);
+        const line = src.state.doc.lineAt(block.from).number;
+        const frac = block.height > 0 ? (top - block.top) / block.height : 0;
+        const map = from === 'left' ? lineMapsRef.current.aToB : lineMapsRef.current.bToA;
+        const mapped = map[Math.min(line, map.length - 1)] ?? line;
+        const dstLine = dst.state.doc.line(Math.max(1, Math.min(mapped, dst.state.doc.lines)));
+        const dstBlock = dst.lineBlockAt(dstLine.from);
+        dst.scrollDOM.scrollTop = dstBlock.top + frac * dstBlock.height;
+      } catch {
+        dst.scrollDOM.scrollTop = src.scrollDOM.scrollTop; // fail-soft: pixel mirror
+      }
+    };
+    anchor();
+    // Settle passes: the first placement may land on ESTIMATED heights in a
+    // region the follower has not rendered yet; each subsequent frame CM has
+    // measured more real geometry, so re-anchoring converges. Three frames
+    // covers CM's write→measure cycle (one was intermittently short).
+    let settles = 3;
+    const settle = () => {
+      anchor();
+      if (--settles > 0) requestAnimationFrame(settle);
+      else requestAnimationFrame(() => { syncing.current = false; });
+    };
+    requestAnimationFrame(settle);
   }, []);
 
   return (
@@ -137,7 +194,7 @@ export function DiffPane({ compare }: { compare: CompareState }) {
           DEFINITE height (percentage heights inside flex children are the
           classic CM zero-height/measure-loop trap). */}
       <div className="flex-1 flex min-h-0">
-        <div className="flex-1 min-w-0 relative border-r border-[var(--color-border)]">
+        <div className="flex-1 min-w-0 relative">
           <div className="absolute inset-0 overflow-hidden">
             <CodeMirror
               value={toContent}
@@ -154,6 +211,9 @@ export function DiffPane({ compare }: { compare: CompareState }) {
             />
           </div>
         </div>
+        {/* Divider as its OWN element — a border on either pane would steal
+            1px from that pane's text surface and desync the wrap widths. */}
+        <div className="w-px shrink-0 bg-[var(--color-border)]" />
         <div className="flex-1 min-w-0 relative">
           <div className="absolute inset-0 overflow-hidden">
             <CodeMirror
