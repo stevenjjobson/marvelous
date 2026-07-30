@@ -1532,13 +1532,13 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
 // ViewPlugin instantiates per view. Toggled via appStore.minimapEnabled.
 const minimapExtension = layoutMinimap();
 
-// Explicit search config, two jobs: pins the Ctrl+F panel to the TOP (the
-// default bottom slot collides with the status bar / save panel; the
-// .cm-panels-top border is already themed) and makes the search state
-// field present from mount, so the minimap's marker channel can read it
-// deterministically instead of waiting for openSearchPanel's appendConfig.
-// The keymap itself still comes from basicSetup's searchKeymap.
-const searchConfig = search({ top: true });
+// Explicit search config, two jobs: pins the Ctrl+F panel placement
+// (bottom, operator ruling 2026-07-29 — .cm-panels-bottom border themed)
+// and makes the search state field present from mount, so the minimap's
+// marker channel can read it deterministically instead of waiting for
+// openSearchPanel's appendConfig. The keymap itself still comes from
+// basicSetup's searchKeymap.
+const searchConfig = search({ top: false });
 
 /** language-data description matching a file's name, or null when the file
  *  has no registered language. Drives the lazy document-level parser for
