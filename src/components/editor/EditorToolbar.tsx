@@ -176,6 +176,22 @@ export function EditorToolbar({
             </>
           )}
           <div className="w-px h-3 bg-[var(--color-border)]" />
+          {/* Save-in-diff: the left compare pane is editable, so the save
+              entry point must exist here too. Same handler as the normal
+              branch — opens the SavePanel. */}
+          <button
+            title={dirty ? 'Save (Ctrl+S)' : 'No unsaved changes'}
+            onClick={() => useEditorStore.getState().setSavePanelOpen(!useEditorStore.getState().savePanelOpen)}
+            disabled={isReadOnly || !dirty}
+            className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
+              ${dirty && !isReadOnly
+                ? 'text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)]'
+                : 'text-[var(--color-text-muted)] opacity-40'
+              }`}
+          >
+            <Save size={12} />
+          </button>
+          <div className="w-px h-3 bg-[var(--color-border)]" />
           <button
             title="Close diff"
             onClick={clearCompare}

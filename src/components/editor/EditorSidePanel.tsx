@@ -172,7 +172,11 @@ function HistoryPanel({ filePath }: { filePath: string }) {
         // toContent: '' — EditorPane substitutes the LIVE buffer (same as
         // the save panel's pending compare), so "Current" is the tab, not a
         // disk snapshot that lies when the tab is dirty.
-        const fromContent = await invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash });
+        const [fromContent, diff] = await Promise.all([
+          invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash }),
+          invoke<string>('git_file_diff', { path: filePath, commitHash: hash })
+            .catch(() => '(diff unavailable)'),
+        ]);
         const commit = commits.find((c) => c.hash === hash);
         setCompareState({
           path: filePath,
@@ -183,6 +187,9 @@ function HistoryPanel({ filePath }: { filePath: string }) {
           fromContent,
           toContent: '',
         });
+        // Move the inline expansion to the clicked commit too — it used to
+        // stay stuck on whichever commit initiated the compare.
+        setSelectedDiff({ hash, diff });
       } catch { /* ignore */ }
       return;
     }

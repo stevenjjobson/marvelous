@@ -114,9 +114,6 @@ export default function App() {
           return;
         }
         const s = useEditorStore.getState();
-        // Compare mode renders no save panel — setting savePanelOpen here
-        // would leave residue that pops the panel when the diff closes.
-        if (s.compareState !== null) return;
         if (s.savePanelOpen) {
           window.dispatchEvent(new Event('marvelous:save-confirm'));
           return;

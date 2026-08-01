@@ -1,6 +1,7 @@
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
 import type { Extension } from '@codemirror/state';
+import { diffLinesField } from './diffField';
 
 /**
  * Layout-true minimap. Replaces @replit/codemirror-minimap, whose canvas is
@@ -90,8 +91,31 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       update(u: ViewUpdate) {
         if (u.docChanged) this.scheduleBars(true); // debounce while typing
         else if (u.geometryChanged) this.scheduleBars(false);
-        else if (this.searchStateChanged(u)) this.scheduleBars(false);
-        else if (u.viewportChanged) this.scheduleOverlay();
+        else {
+          const dl = this.diffLinesDelta(u);
+          if (dl === 'first') this.scheduleBars(false); // compare-open bands, no lag
+          else if (dl === 'later') this.scheduleBars(true); // per-keystroke redispatch — debounce
+          else if (this.searchStateChanged(u)) this.scheduleBars(false);
+          else if (u.viewportChanged) this.scheduleOverlay();
+        }
+      }
+
+      /** Pure setDiffLines dispatches change none of doc/geometry/viewport —
+       *  detect them by field-value identity (the field returns a fresh
+       *  object exactly when the effect lands; doc-changed transactions are
+       *  consumed by the first branch above). 'first' = the initial
+       *  delivery after compare open (repaint immediately); 'later' rides
+       *  the typing debounce, which the field's advisory-staleness contract
+       *  licenses. */
+      diffLinesDelta(u: ViewUpdate): 'first' | 'later' | null {
+        try {
+          const was = u.startState.field(diffLinesField, false);
+          const is = u.state.field(diffLinesField, false);
+          if (was === is || !is) return null;
+          return !was || was.lines.size === 0 ? 'first' : 'later';
+        } catch {
+          return null; // fail-soft — never break the editor
+        }
       }
 
       /** Search transactions (query edits, panel toggle, findNext moving the
@@ -175,6 +199,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // and while matches show, the texture below is dimmed so the marks
         // win by contrast of context, not color trivia.
         const searchColor = style.getPropertyValue('--color-warning').trim() || accent;
+        // Code-block bars render in a syntax tint so code reads as a
+        // different MATERIAL than prose (operator ruling 2026-08-01).
+        const codeColor = style.getPropertyValue('--color-syntax-string').trim() || accent;
 
         const left = GUTTER_W + 3;
         const drawable = W - left - 4;
@@ -182,8 +209,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
         // Changed-line bands under the text runs: full-width translucent
         // wash so diff clusters read at a glance; saturated strip at the
-        // left edge on top.
-        for (const ln of changed) {
+        // left edge on top. Prefer the effect-driven field (diff panes —
+        // survives extension-identity stability); spec.changed remains the
+        // fallback for field-less views.
+        const changedLines = view.state.field(diffLinesField, false)?.lines ?? changed;
+        for (const ln of changedLines) {
           if (ln < 1 || ln > doc.lines) continue;
           const block = view.lineBlockAt(doc.line(ln).from);
           const y = block.top * k;
@@ -231,24 +261,58 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         }
         ctx.globalAlpha = 1;
 
-        // Word-run texture: each whitespace-separated run at its true
-        // column — the canvas shows the document's actual shape. Faded
-        // while search matches are showing (headings included — that is
-        // what keeps them from competing with the marks).
+        // Rendered-object silhouette. The old texture painted each LOGICAL
+        // line's word-runs across its ENTIRE wrapped block height — a
+        // wrapped paragraph became a solid slab (text-length in logical
+        // space, not rendered shape). Now: single-row lines keep the
+        // word-run detail (code files, lists — true columns, true indents);
+        // wrapped blocks split into their VISUAL rows with the text
+        // distributed across them (full rows + partial last row) and a thin
+        // inter-row gap, so paragraphs read as striped blocks that end
+        // where their text ends. Code fences render as one ruled block.
+        // Blank lines stay gaps — that is what keeps paragraph boundaries
+        // visible. Faded while search matches show.
         const dim = searchTicks.length > 0 ? 0.35 : 1;
-        for (let i = 1; i <= doc.lines; i++) {
-          const line = doc.line(i);
-          const text = line.text;
-          if (text.length === 0) continue;
-          const block = view.lineBlockAt(line.from);
-          const y = block.top * k;
-          const h = Math.max(1, block.height * k - 0.6);
-          const isHeading = /^#{1,6}\s/.test(text);
-          ctx.fillStyle = isHeading ? accent : textColor;
-          ctx.globalAlpha = (isHeading ? 0.85 : 0.42) * dim;
+        const lineH = Math.max(view.defaultLineHeight, 1);
+
+        // Grouped rendered objects: consecutive fence/table source lines
+        // draw as ONE object spanning their combined layout height — which
+        // in live mode IS the rendered widget's space (mermaid diagrams,
+        // rendered tables), since lineBlockAt heights include widget
+        // decorations. Mermaid → outlined diagram box; other fences →
+        // ruled code block; tables → grid (row separators + column rules
+        // from the header row's pipes).
+        let inFence = false;
+        let fence: { y0: number; y1: number; mermaid: boolean } | null = null;
+        let table: { y0: number; y1: number; tops: number[]; nCols: number; rows: number } | null = null;
+        let inFrontmatter = false;
+        let inMath = false;
+        let math: { y0: number; y1: number } | null = null;
+
+        const flushMath = () => {
+          if (!math) return;
+          const h = Math.max(2, math.y1 - math.y0);
+          // Math object: faint wash + an ƒ glyph when tall enough.
+          ctx.fillStyle = textColor;
+          ctx.globalAlpha = 0.06 * dim;
+          ctx.fillRect(left, math.y0, drawable, h);
+          ctx.globalAlpha = 0.6 * dim;
+          if (h >= 5) {
+            ctx.font = `italic ${Math.min(8, Math.round(h))}px serif`;
+            ctx.textBaseline = 'middle';
+            ctx.fillText('ƒ', left + drawable / 2 - 2, math.y0 + h / 2);
+          } else {
+            ctx.fillRect(left + drawable / 2 - 3, math.y0 + h / 2 - 0.5, 6, 1);
+          }
+          math = null;
+        };
+
+        // Word-run bars for one visual row — shared by prose lines and
+        // code-block lines (which differ only in fill color/alpha).
+        const drawRuns = (text: string, startChar: number, y: number, h: number) => {
           let run = -1;
           const limit = Math.min(text.length, 160);
-          for (let c = 0; c <= limit; c++) {
+          for (let c = startChar; c <= limit; c++) {
             const ws = c === limit || text.charCodeAt(c) === 32 || text.charCodeAt(c) === 9;
             if (!ws && run === -1) run = c;
             else if (ws && run !== -1) {
@@ -258,7 +322,311 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               run = -1;
             }
           }
+        };
+
+        const flushFence = () => {
+          if (!fence) return;
+          const h = Math.max(2, fence.y1 - fence.y0);
+          if (fence.mermaid) {
+            // Diagram pictogram: three linked boxes, no border (operator
+            // aesthetic ruling). Degrades to one centered box when the
+            // object is too short for three.
+            ctx.fillStyle = textColor;
+            ctx.globalAlpha = 0.05 * dim;
+            ctx.fillRect(left, fence.y0, drawable, h);
+            ctx.globalAlpha = 0.55 * dim;
+            const bw = Math.max(6, drawable * 0.2);
+            const bh = Math.max(2.5, Math.min(6, h * 0.22));
+            if (h < 9) {
+              ctx.fillRect(left + (drawable - bw) / 2, fence.y0 + (h - bh) / 2, bw, bh);
+            } else {
+              const boxes = [
+                { x: left + drawable * 0.08, y: fence.y0 + h * 0.12 },
+                { x: left + (drawable - bw) / 2, y: fence.y0 + (h - bh) / 2 },
+                { x: left + drawable * 0.92 - bw, y: fence.y0 + h * 0.88 - bh },
+              ];
+              ctx.strokeStyle = textColor;
+              ctx.lineWidth = 0.75;
+              ctx.beginPath();
+              ctx.moveTo(boxes[0].x + bw / 2, boxes[0].y + bh);
+              ctx.lineTo(boxes[1].x + bw / 2, boxes[1].y);
+              ctx.moveTo(boxes[1].x + bw / 2, boxes[1].y + bh);
+              ctx.lineTo(boxes[2].x + bw / 2, boxes[2].y);
+              ctx.stroke();
+              for (const b of boxes) ctx.fillRect(b.x, b.y, bw, bh);
+            }
+          } else {
+            // Code block: bars were drawn per line in the syntax tint —
+            // the flush adds only the 2px left rule that binds them.
+            ctx.fillStyle = codeColor;
+            ctx.globalAlpha = 0.55 * dim;
+            ctx.fillRect(left, fence.y0, 2, h);
+          }
+          fence = null;
+        };
+
+        const flushTable = () => {
+          if (!table) return;
+          const h = Math.max(2, table.y1 - table.y0);
+          ctx.fillStyle = textColor;
+          ctx.strokeStyle = textColor;
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = 0.07 * dim;
+          ctx.fillRect(left, table.y0, drawable, h);
+          ctx.globalAlpha = 0.5 * dim;
+          ctx.strokeRect(left + 0.5, table.y0 + 0.5, drawable - 1, h - 1);
+          ctx.globalAlpha = 0.3 * dim;
+          // Row separators: distinct per-line block tops when the layout
+          // provides them (edit mode); evenly divided when the whole table
+          // collapsed into one rendered widget block (live mode).
+          const tops = [...new Set(table.tops.map((t) => Math.round(t)))];
+          if (tops.length > 2) {
+            for (const t of tops) {
+              if (t > table.y0 + 1 && t < table.y1 - 1) ctx.fillRect(left, t, drawable, 0.75);
+            }
+          } else if (h > 6) {
+            const n = Math.min(table.rows, Math.max(2, Math.floor(h / 3)));
+            for (let r = 1; r < n; r++) {
+              ctx.fillRect(left, table.y0 + (h * r) / n, drawable, 0.75);
+            }
+          }
+          // Column rules: evenly distributed across the object's width —
+          // header-pipe CHAR positions bunched every short table into the
+          // left quarter of the panel (operator-reported). Column COUNT is
+          // what carries meaning at this scale, not cell widths.
+          for (let ci = 1; ci < table.nCols; ci++) {
+            ctx.fillRect(left + (drawable * ci) / table.nCols, table.y0, 0.75, h);
+          }
+          table = null;
+        };
+
+        for (let i = 1; i <= doc.lines; i++) {
+          const line = doc.line(i);
+          const text = line.text;
+          const isFenceDelim = /^\s*(```|~~~)/.test(text);
+          const wasInFence = inFence;
+          if (isFenceDelim) inFence = !inFence;
+          const fenced = wasInFence || isFenceDelim;
+          const block = view.lineBlockAt(line.from);
+          const yTop = block.top * k;
+          const yBot = (block.top + block.height) * k;
+          const blockH = Math.max(1, block.height * k - 0.4);
+
+          if (fenced) {
+            flushTable();
+            if (!fence) {
+              fence = { y0: yTop, y1: yBot, mermaid: /^\s*(```|~~~)\s*mermaid/i.test(text) };
+            } else {
+              fence.y1 = Math.max(fence.y1, yBot);
+            }
+            if (!fence.mermaid && text.length > 0) {
+              // Code text as bars in the syntax tint (code doesn't wrap).
+              ctx.fillStyle = codeColor;
+              ctx.globalAlpha = 0.5 * dim;
+              drawRuns(text, 0, yTop, blockH);
+            }
+            continue;
+          }
+          flushFence();
+
+          // YAML frontmatter (--- fenced block at doc start): key-value
+          // bars in the keyword tint behind a dashed left rule — reads as
+          // metadata, not prose.
+          if (i === 1 && text.trim() === '---') {
+            inFrontmatter = true;
+            continue;
+          }
+          if (inFrontmatter) {
+            if (text.trim() === '---') {
+              inFrontmatter = false;
+              continue;
+            }
+            ctx.fillStyle = style.getPropertyValue('--color-syntax-keyword').trim() || accent;
+            ctx.globalAlpha = 0.4 * dim;
+            if (text.length > 0) drawRuns(text, 0, yTop, blockH);
+            for (let dy = 0; dy < blockH; dy += 4) {
+              ctx.fillRect(left, yTop + dy, 1.5, Math.min(2, blockH - dy));
+            }
+            continue;
+          }
+
+          // Math blocks ($$ … $$): grouped object like mermaid. A
+          // single-line $$…$$ is its own object.
+          if (/^\s*\$\$/.test(text)) {
+            flushTable();
+            if (!inMath) {
+              math = { y0: yTop, y1: yBot };
+              if (!/^\s*\$\$.*\$\$\s*$/.test(text) || text.trim() === '$$') inMath = true;
+              if (!inMath) flushMath(); // single-line object
+            } else {
+              inMath = false;
+              math!.y1 = Math.max(math!.y1, yBot);
+              flushMath();
+            }
+            continue;
+          }
+          if (inMath && math) {
+            math.y1 = Math.max(math.y1, yBot);
+            continue;
+          }
+
+          if (/^\s*\|/.test(text)) {
+            if (!table) {
+              // Column count from the header row: split on pipes, drop the
+              // empty edge cells a leading/trailing pipe produces.
+              const cells = text.split('|');
+              if (cells.length && cells[0].trim() === '') cells.shift();
+              if (cells.length && cells[cells.length - 1].trim() === '') cells.pop();
+              table = { y0: yTop, y1: yBot, tops: [], nCols: Math.max(1, cells.length), rows: 0 };
+            }
+            table.y1 = Math.max(table.y1, yBot);
+            table.tops.push(yTop);
+            table.rows++;
+            continue;
+          }
+          flushTable();
+
+          if (text.length === 0) continue; // blank = paragraph gap
+
+          // Image: faint wash over the image's RENDERED space (live-mode
+          // widget height) + a compact centered image icon — same object
+          // language as the math ƒ (extent = wash, identity = glyph), not
+          // a frame that reads as a solid block. CONTAINS-match, not
+          // starts-with: images commonly sit mid-line after a label, and
+          // the inline widget still owns the block's height.
+          if (/!\[[^\]]*\]\(/.test(text)) {
+            const h = Math.max(2, yBot - yTop);
+            ctx.fillStyle = textColor;
+            ctx.globalAlpha = 0.06 * dim;
+            ctx.fillRect(left, yTop, drawable, h);
+            ctx.globalAlpha = 0.6 * dim;
+            const iw = 9;
+            const ih = 7;
+            if (h >= ih + 1) {
+              const ix = left + (drawable - iw) / 2;
+              const iy = yTop + (h - ih) / 2;
+              ctx.strokeStyle = textColor;
+              ctx.lineWidth = 0.75;
+              ctx.strokeRect(ix + 0.4, iy + 0.4, iw - 0.8, ih - 0.8);
+              ctx.beginPath();
+              ctx.arc(ix + iw * 0.3, iy + ih * 0.35, 0.8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.beginPath();
+              ctx.moveTo(ix + 1, iy + ih - 1);
+              ctx.lineTo(ix + iw * 0.45, iy + ih * 0.45);
+              ctx.lineTo(ix + iw * 0.65, iy + ih * 0.7);
+              ctx.lineTo(ix + iw * 0.8, iy + ih * 0.55);
+              ctx.lineTo(ix + iw - 1, iy + ih - 1);
+              ctx.stroke();
+            } else {
+              ctx.fillRect(left + drawable / 2 - 3, yTop + h / 2 - 1, 6, 2);
+            }
+            continue;
+          }
+
+          // Horizontal rule: a real line, not a bar of dash-runs.
+          if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
+            ctx.fillStyle = textColor;
+            ctx.globalAlpha = 0.5 * dim;
+            ctx.fillRect(left, yTop + blockH / 2, drawable, 0.75);
+            continue;
+          }
+
+          const isHeading = /^#{1,6}\s/.test(text);
+          ctx.fillStyle = isHeading ? accent : textColor;
+          ctx.globalAlpha = (isHeading ? 0.85 : 0.3) * dim;
+
+          // Blockquote: the classic quote rule at the marker position;
+          // quoted text renders slightly more muted, past the marker.
+          const quoteM = /^(\s*)((?:>\s*)+)/.exec(text);
+          if (quoteM) {
+            ctx.globalAlpha = 0.55 * dim;
+            ctx.fillRect(left + Math.min(quoteM[1].length, 40) * charW, yTop, 1.5, blockH);
+            ctx.globalAlpha = 0.25 * dim;
+            drawRuns(text, quoteM[0].length, yTop, Math.max(1, blockH - 0.4));
+            continue;
+          }
+
+          // List-item glyphs (operator ruling): todos draw their checkbox
+          // (filled = checked), ordered items draw their actual number when
+          // the row is tall enough to carry a digit. Text bars then start
+          // AFTER the marker so the glyph isn't buried under its own bar.
+          let scanFrom = 0;
+          const todoM = /^(\s*)[-*+]\s+\[([ xX])\]\s?/.exec(text);
+          const numM = todoM ? null : /^(\s*)(\d{1,3})[.)]\s+/.exec(text);
+          if (todoM) {
+            const s = Math.max(2.5, Math.min(4.5, blockH));
+            const gx = left + Math.min(todoM[1].length, 40) * charW;
+            const gy = yTop + Math.max(0, (blockH - s) / 2);
+            ctx.globalAlpha = 0.75 * dim;
+            if (todoM[2] !== ' ') {
+              ctx.fillRect(gx, gy, s, s);
+            } else {
+              ctx.strokeStyle = ctx.fillStyle as string;
+              ctx.lineWidth = 0.75;
+              ctx.strokeRect(gx + 0.4, gy + 0.4, s - 0.8, s - 0.8);
+            }
+            ctx.globalAlpha = 0.3 * dim;
+            scanFrom = todoM[0].length;
+          } else if (numM) {
+            if (blockH >= 4) {
+              ctx.globalAlpha = 0.8 * dim;
+              ctx.font = `${Math.min(7, Math.max(4, Math.round(blockH)))}px monospace`;
+              ctx.textBaseline = 'top';
+              ctx.fillText(numM[2], left + Math.min(numM[1].length, 40) * charW, yTop);
+              ctx.globalAlpha = 0.3 * dim;
+            }
+            scanFrom = numM[0].length;
+          }
+
+          // Visual-row estimate from layout height, clamped by what the
+          // text could actually fill — live-mode widget decorations
+          // (mermaid, images) inflate block.height far past text height,
+          // and the clamp degrades those blocks to a short silhouette
+          // instead of a tall false one.
+          const rows = Math.min(
+            Math.max(1, Math.round(block.height / lineH)),
+            Math.ceil(text.length / 110) + 1,
+          );
+
+          if (rows === 1) {
+            // Single visual row: word-run detail at true columns (the old
+            // renderer's strength — code lines, list indents). Bars start
+            // after any list marker whose glyph was drawn above.
+            const y = isHeading && blockH > 2 ? yTop + 1 : yTop;
+            const h = Math.max(1, blockH - (isHeading && blockH > 2 ? 1 : 0));
+            drawRuns(text, scanFrom, y, h);
+            continue;
+          }
+
+          // Wrapped block: distribute the text across visual rows. First
+          // row starts at the line's indent (or after a drawn list-marker
+          // glyph); middle rows run full width; the last row's width is
+          // the remainder — the paragraph's true rendered shape.
+          let indent = 0;
+          while (indent < text.length && (text[indent] === ' ' || text[indent] === '\t')) indent++;
+          const indentCols = Math.min(Math.max(indent, scanFrom), 40);
+          const rowH = blockH / rows;
+          const gap = rowH > 1.6 ? 0.5 : 0; // tiny scales degrade gracefully
+          const firstRowCols = 110 - indentCols;
+          for (let r = 0; r < rows; r++) {
+            const y = yTop + r * rowH;
+            const h = Math.max(0.8, rowH - gap);
+            let xCols = 0;
+            let wCols = 110;
+            if (r === 0) {
+              xCols = indentCols;
+              wCols = firstRowCols;
+            } else if (r === rows - 1) {
+              const remaining = (text.length - indent) - firstRowCols - (rows - 2) * 110;
+              wCols = Math.max(6, Math.min(110, remaining));
+            }
+            ctx.fillRect(left + xCols * charW, y, wCols * charW, h);
+          }
         }
+        flushFence(); // objects running to EOF
+        flushTable();
+        flushMath();
         ctx.globalAlpha = 1;
 
         // Search tick lane — opaque, on top of everything.

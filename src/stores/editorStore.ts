@@ -211,6 +211,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // Drops any pre-transfer snapshot for the path: a disk reload replaces
   // the baseline the snapshot was taken against, and restoring across it
   // would resurrect pre-reload content (and mis-mark the tab clean).
+  // NOTE this is also the SAVE-path snapshot reset — saveFile routes
+  // through reloadTab, so a save-in-diff establishes its new baseline here
+  // (markTabClean has no callers).
   reloadTab: (path, content) =>
     set((state) => ({
       tabs: state.tabs.map((t) =>

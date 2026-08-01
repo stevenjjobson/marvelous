@@ -1,14 +1,16 @@
 import { useRef, useMemo, useCallback, useState, useEffect } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { EditorView, Decoration, type DecorationSet, ViewPlugin, type ViewUpdate, GutterMarker, gutterLineClass } from '@codemirror/view';
+import { EditorView, GutterMarker, gutterLineClass } from '@codemirror/view';
 import { RangeSet, RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { isolateHistory } from '@codemirror/commands';
 import { ChevronLeft } from 'lucide-react';
 import { layoutMinimap } from './minimap';
+import { diffLinesField, setDiffLines } from './diffField';
 import { useEditorStore, editorLanguageForPath, type CompareState } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
 import { editorTheme } from './MarkdownEditor';
-import { cleanForDiff, computeLineDiff, computeLineMaps, computeHunks, applyHunk, type Hunk } from '../../lib/diff';
+import { cleanForDiff, computeLineDiff, computeLineMaps, computeHunks, type Hunk } from '../../lib/diff';
 import { stripDfdLayers } from '../../lib/dfd';
 
 // ── Module-level constants (never recreated) ──
@@ -88,39 +90,18 @@ const baseExtensions: Extension[] = [
   editorTheme,
   diffColors,
   hunkHoverField,
+  diffLinesField,
 ];
+
+// Module-level constant — CONTENT-FREE BY CONTRACT. This object sits in
+// @uiw's reconfigure dep array (defaultBasicSetup): an inline literal is a
+// new identity every render, which alone re-triggers a full reconfigure —
+// rebuilding history() and WIPING UNDO on every keystroke of the editable
+// pane. Same contract as the extensions memos below.
+const diffBasicSetup = { lineNumbers: true, foldGutter: false, highlightActiveLine: false };
 
 // ── Diff computation: shared helpers in src/lib/diff.ts (also used by the
 // save panel's impact line, so both surfaces agree on cleaning). ──
-
-function makeDiffPlugin(changedLines: Set<number>, cssClass: string) {
-  const deco = Decoration.line({ class: cssClass });
-  return ViewPlugin.fromClass(
-    class {
-      decorations: DecorationSet;
-      constructor(view: EditorView) { this.decorations = this.build(view); }
-      update(update: ViewUpdate) {
-        if (update.docChanged || update.viewportChanged) this.decorations = this.build(update.view);
-      }
-      build(view: EditorView): DecorationSet {
-        const builder = new RangeSetBuilder<Decoration>();
-        const totalLines = view.state.doc.lines;
-        for (let i = 1; i <= totalLines; i++) {
-          if (changedLines.has(i)) {
-            try {
-              const line = view.state.doc.line(i);
-              builder.add(line.from, line.from, deco);
-            } catch {
-              // Line no longer exists (doc changed between diff computation and render)
-            }
-          }
-        }
-        return builder.finish();
-      }
-    },
-    { decorations: (v) => v.decorations }
-  );
-}
 
 // ── Transfer bar ──
 
@@ -239,34 +220,77 @@ export function DiffPane({ compare }: { compare: CompareState }) {
   }, []);
   useEffect(() => () => cancelAnimationFrame(barRaf.current), []);
   // TransferBar needs the left view as STATE — a ref never re-renders the
-  // bar when the view finally mounts.
+  // bar when the view finally mounts. The right view is state for the same
+  // reason: the diff-lines dispatch effect below must re-run when it mounts.
   const [leftView, setLeftView] = useState<EditorView | null>(null);
+  const [rightView, setRightView] = useState<EditorView | null>(null);
 
-  // Apply a hunk: copy the commit block into the current document, routed
-  // through the tab store (the panes are read-only mirrors). The pane
-  // live-tracks the tab, so diff/hunks/offsets recompute before the next
-  // click can land; applyHunk's null guard covers the one-frame race.
-  // Snapshot-on-first-apply backs the toolbar's "Restore pre-transfer
-  // content" (the diff view unmounts the editor — CM history can't carry
-  // this undo).
+  // Diff-line delivery: pure effect dispatch into the panes' diffLinesField
+  // (decorations + minimap read it) — NEVER via extension identity, which
+  // would full-reconfigure both views per keystroke of the editable pane.
+  // A view mounting re-runs this (state dep), delivering the initial sets.
+  useEffect(() => {
+    try {
+      leftView?.dispatch({ effects: setDiffLines.of({ lines: aChanged, cssClass: 'cm-diff-added' }) });
+      rightView?.dispatch({ effects: setDiffLines.of({ lines: bChanged, cssClass: 'cm-diff-removed' }) });
+    } catch { /* fail-soft: view mid-teardown */ }
+  }, [aChanged, bChanged, leftView, rightView]);
+
+  // The editable left pane writes straight through to the tab store — the
+  // pane already live-tracks the tab, and the value round-trip no-ops on
+  // @uiw's equality check (the doc is the LF/DFD-clean fixed point).
+  // Stable identity: onChange sits in @uiw's reconfigure dep array.
+  const onLeftChange = useCallback((value: string) => {
+    useEditorStore.getState().updateTabContent(compare.path, value);
+  }, [compare.path]);
+
+  // Apply a hunk: copy the commit block into the current document as a
+  // PRECISE transaction on the editable left view — cursor/selection map
+  // through the change (a store-routed whole-string replace collapses the
+  // cursor to 0 and lands as a whole-doc undo entry), each apply is one
+  // native undo unit, and onChange propagates the new doc to the store.
+  // Snapshot-on-first-apply still backs the toolbar's batch-level "Restore
+  // pre-transfer content" (CM history dies when the compare closes).
   const applyHunkToTab = useCallback((hunk: Hunk) => {
+    const view = leftViewRef.current;
+    if (!view) return;
     const store = useEditorStore.getState();
     const tab = store.tabs.find((t) => t.path === compare.path);
     if (!tab) return;
     // Debug assertion — the DFD half of the tab's always-clean invariant.
     // (EOL is deliberately NOT asserted: an untouched CRLF tab legitimately
-    // differs from cleanForDiff output, and writing the LF result back is
-    // behaviorally identical to any first keystroke, which LF-normalizes
-    // the whole doc.)
-    if (stripDfdLayers(compare.toContent) !== compare.toContent) {
+    // differs from cleanForDiff output, and the LF write-back is what any
+    // first keystroke does.)
+    if (stripDfdLayers(tab.content) !== tab.content) {
       console.warn('DiffPane: tab content is not DFD-clean — hunk apply skipped');
       return;
     }
-    const next = applyHunk(toContent, fromContent, hunk);
-    if (next === null) return;
+    // Content-equality guard, not length: hunk offsets are meaningless
+    // against any string but the one computeHunks ran on, and a same-length
+    // edit in the one-tick recompute window would pass a length check with
+    // diverged offsets. O(doc), but only at click frequency.
+    if (view.state.sliceDoc() !== toContent) return;
+    if (hunk.aStart > hunk.aEnd || hunk.aEnd > toContent.length) return;
+    if (hunk.bStart > hunk.bEnd || hunk.bEnd > fromContent.length) return;
+    // Snapshot BEFORE dispatch — @uiw's onChange fires synchronously inside
+    // it, and updateTabContent would overwrite the pre-apply content.
     store.snapshotPreTransfer(compare.path, tab.content, !!tab.dirty);
-    store.updateTabContent(compare.path, next);
-  }, [compare.path, compare.toContent, toContent, fromContent]);
+    // Park the selection AT the hunk first, as its own non-history
+    // transaction: undo restores the selection from BEFORE the change and
+    // scrolls to it — without this, a chevron-click apply on a never-focused
+    // pane leaves that selection at position 0, so Ctrl+Z jumped to the top
+    // of the document (operator-reported). No scrollIntoView: applying must
+    // not move the viewport.
+    view.dispatch({ selection: { anchor: hunk.aStart } });
+    view.dispatch({
+      changes: { from: hunk.aStart, to: hunk.aEnd, insert: fromContent.slice(hunk.bStart, hunk.bEnd) },
+      selection: { anchor: hunk.aStart + (hunk.bEnd - hunk.bStart) },
+      userEvent: 'input.transferHunk',
+      // Never merge into an adjacent typing undo group (CM groups nearby
+      // input-userEvent transactions within newGroupDelay).
+      annotations: isolateHistory.of('full'),
+    });
+  }, [compare.path, toContent, fromContent]);
 
   // Hover → highlight the hunk's line numbers in both gutters. Refs suffice
   // (CM repaints itself on dispatch — no React re-render involved).
@@ -290,25 +314,28 @@ export function DiffPane({ compare }: { compare: CompareState }) {
   const minimapEnabled = useAppStore((s) => s.minimapEnabled);
   const isCode = editorLanguageForPath(compare.path) === 'code';
 
+  // CONTENT-FREE BY CONTRACT: these dep arrays must never grow a dep on
+  // aChanged/bChanged/toContent/hunks — any content dep makes typing in the
+  // editable pane reconfigure the whole view per keystroke (minimap
+  // teardown + history wipe). Diff lines travel via the setDiffLines
+  // effect above; minimap reads diffLinesField itself.
   const leftExtensions = useMemo(() => [
     ...baseExtensions,
     ...(isCode ? [] : [EditorView.lineWrapping]),
-    makeDiffPlugin(aChanged, 'cm-diff-added'),
-    ...(minimapEnabled ? [layoutMinimap({ changed: aChanged, colorVar: '--color-success' })] : []),
+    ...(minimapEnabled ? [layoutMinimap({ colorVar: '--color-success' })] : []),
     // Transfer-bar wake source: CM's idle measure refinement fires NO scroll
     // event, so scroll listening alone leaves buttons on stale estimated
     // positions. bumpBar is identity-stable — no extra memo dep.
     EditorView.updateListener.of((u) => {
       if (u.geometryChanged || u.docChanged) bumpBar();
     }),
-  ], [aChanged, minimapEnabled, isCode, bumpBar]);
+  ], [minimapEnabled, isCode, bumpBar]);
 
   const rightExtensions = useMemo(() => [
     ...baseExtensions,
     ...(isCode ? [] : [EditorView.lineWrapping]),
-    makeDiffPlugin(bChanged, 'cm-diff-removed'),
-    ...(minimapEnabled ? [layoutMinimap({ changed: bChanged, colorVar: '--color-error' })] : []),
-  ], [bChanged, minimapEnabled, isCode]);
+    ...(minimapEnabled ? [layoutMinimap({ colorVar: '--color-error' })] : []),
+  ], [minimapEnabled, isCode]);
 
   // Synchronized scrolling between the two CM scrollers. The editors are
   // their OWN scroll containers (height=100%, no outer overflow div) —
@@ -396,9 +423,9 @@ export function DiffPane({ compare }: { compare: CompareState }) {
                   bumpBar();
                 });
               }}
-              readOnly
+              onChange={onLeftChange}
               theme="none"
-              basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
+              basicSetup={diffBasicSetup}
             />
           </div>
         </div>
@@ -415,11 +442,12 @@ export function DiffPane({ compare }: { compare: CompareState }) {
               className="h-full"
               onCreateEditor={(view) => {
                 rightViewRef.current = view;
+                setRightView(view);
                 view.scrollDOM.addEventListener('scroll', () => syncScroll('right'));
               }}
               readOnly
               theme="none"
-              basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
+              basicSetup={diffBasicSetup}
             />
           </div>
         </div>

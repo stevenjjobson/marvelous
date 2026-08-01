@@ -189,8 +189,11 @@ export function EditorPane() {
             onSaveAs={() => { void handleSaveAs(); }}
           />
 
-          {/* Save panel — visible-impact save flow (Ctrl+S / toolbar Save). */}
-          {savePanelOpen && !isDiffMode && <SavePanel tab={activeTab} />}
+          {/* Save panel — visible-impact save flow (Ctrl+S / toolbar Save).
+              Renders in diff mode too (save-in-diff, operator ruling
+              2026-08-01): the left compare pane is editable, so saving must
+              not require closing the comparison. */}
+          {savePanelOpen && <SavePanel tab={activeTab} />}
 
           {/* Save As / reload error toast. */}
           {saveError && (
