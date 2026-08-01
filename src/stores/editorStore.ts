@@ -84,6 +84,13 @@ interface EditorState {
   // derives the active-section highlight from it. Phase 14.3 Track 5b.
   editorTopLine: number;
   compareState: CompareState | null;
+  /** Pre-transfer snapshots, keyed by tab path. Written on the FIRST
+   *  hunk-apply of a compare session (slot existence IS the first-apply
+   *  guard) so "Restore pre-transfer content" can undo the whole batch —
+   *  the diff view unmounts the editor, so CM history can't carry this.
+   *  Cleared on restore, compare close, tab close, and disk reload (a
+   *  reload invalidates the pre-transfer baseline). */
+  preTransferSnapshots: Record<string, { content: string; wasDirty: boolean }>;
   /** Save panel (Ctrl+S / toolbar Save): visible-impact save flow. Global
    *  so the App-level keyboard handler can open/confirm it. */
   savePanelOpen: boolean;
@@ -104,7 +111,20 @@ interface EditorState {
   setEditorTopLine: (line: number) => void;
   setCompareState: (state: CompareState | null) => void;
   clearCompare: () => void;
+  snapshotPreTransfer: (path: string, content: string, wasDirty: boolean) => void;
+  restorePreTransfer: (path: string) => void;
   setSavePanelOpen: (open: boolean) => void;
+}
+
+/** New snapshots map without `path` — shared by every clearing site. */
+function dropSnapshot(
+  snaps: Record<string, { content: string; wasDirty: boolean }>,
+  path: string | null,
+): Record<string, { content: string; wasDirty: boolean }> {
+  if (!path || !(path in snaps)) return snaps;
+  const next = { ...snaps };
+  delete next[path];
+  return next;
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -122,6 +142,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   outlineOpen: false,
   editorTopLine: 0,
   compareState: null,
+  preTransferSnapshots: {},
   savePanelOpen: false,
 
   openFile: (tab) => {
@@ -159,6 +180,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return {
         tabs: newTabs,
         activeTabPath: newActive,
+        preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
         ...modeOverrideFor(newActive, state.editorMode),
       };
     });
@@ -186,6 +208,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   // Strips at the store boundary like openFile — covers save-reload,
   // reload-from-disk, AND git revert (which reads raw file content).
+  // Drops any pre-transfer snapshot for the path: a disk reload replaces
+  // the baseline the snapshot was taken against, and restoring across it
+  // would resurrect pre-reload content (and mis-mark the tab clean).
   reloadTab: (path, content) =>
     set((state) => ({
       tabs: state.tabs.map((t) =>
@@ -193,6 +218,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ? { ...t, content: stripDfdLayers(content), dirty: false, externallyModified: false }
           : t
       ),
+      preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
     })),
 
   markExternallyModified: (path) =>
@@ -220,6 +246,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setOutlineOpen: (open) => set({ outlineOpen: open }),
   setEditorTopLine: (line) => set({ editorTopLine: line }),
   setCompareState: (state) => set({ compareState: state }),
-  clearCompare: () => set({ compareState: null }),
+  // Closing the compare session ends the restore affordance's lifetime —
+  // the snapshot goes with it (v1 undo ruling: scoped to the session).
+  clearCompare: () =>
+    set((state) => ({
+      compareState: null,
+      preTransferSnapshots: dropSnapshot(
+        state.preTransferSnapshots,
+        state.compareState?.path ?? null
+      ),
+    })),
+
+  snapshotPreTransfer: (path, content, wasDirty) =>
+    set((state) =>
+      path in state.preTransferSnapshots
+        ? {} // slot existence IS the first-apply guard — never overwrite
+        : { preTransferSnapshots: { ...state.preTransferSnapshots, [path]: { content, wasDirty } } }
+    ),
+
+  restorePreTransfer: (path) =>
+    set((state) => {
+      const snap = state.preTransferSnapshots[path];
+      if (!snap) return {};
+      return {
+        tabs: state.tabs.map((t) =>
+          t.path === path ? { ...t, content: snap.content, dirty: snap.wasDirty } : t
+        ),
+        preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
+      };
+    }),
+
   setSavePanelOpen: (open) => set({ savePanelOpen: open }),
 }));

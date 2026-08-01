@@ -169,10 +169,10 @@ function HistoryPanel({ filePath }: { filePath: string }) {
     // If diff view is active and user clicks another commit, update the comparison
     if (compareState && hash !== compareState.fromHash) {
       try {
-        const [fromContent, toContent] = await Promise.all([
-          invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash }),
-          invoke<string>('read_file', { path: filePath }), // current version
-        ]);
+        // toContent: '' — EditorPane substitutes the LIVE buffer (same as
+        // the save panel's pending compare), so "Current" is the tab, not a
+        // disk snapshot that lies when the tab is dirty.
+        const fromContent = await invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash });
         const commit = commits.find((c) => c.hash === hash);
         setCompareState({
           path: filePath,
@@ -181,7 +181,7 @@ function HistoryPanel({ filePath }: { filePath: string }) {
           fromLabel: `${commit?.short_hash ?? hash.slice(0, 7)} — ${formatDate(commit?.timestamp ?? '')}`,
           toLabel: 'Current',
           fromContent,
-          toContent,
+          toContent: '',
         });
       } catch { /* ignore */ }
       return;
@@ -200,12 +200,10 @@ function HistoryPanel({ filePath }: { filePath: string }) {
   };
 
   const startCompare = async (hash: string) => {
-    // Immediately open diff: selected commit vs current file content
+    // Immediately open diff: selected commit vs current tab content
+    // (toContent: '' — EditorPane substitutes the live buffer).
     try {
-      const [fromContent, toContent] = await Promise.all([
-        invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash }),
-        invoke<string>('read_file', { path: filePath }),
-      ]);
+      const fromContent = await invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash });
       const commit = commits.find((c) => c.hash === hash);
       setCompareState({
         path: filePath,
@@ -214,7 +212,7 @@ function HistoryPanel({ filePath }: { filePath: string }) {
         fromLabel: `${commit?.short_hash ?? hash.slice(0, 7)} — ${formatDate(commit?.timestamp ?? '')}`,
         toLabel: 'Current',
         fromContent,
-        toContent,
+        toContent: '',
       });
     } catch { /* ignore */ }
   };

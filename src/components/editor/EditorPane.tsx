@@ -164,15 +164,14 @@ export function EditorPane() {
         <div className="flex-1 overflow-hidden flex flex-col">
           <div className="flex-1 overflow-hidden relative flex">
           {/* Main content: DiffPane when comparing, ResizablePanels otherwise.
-              toHash 'unsaved' = pending-changes compare from the save panel —
-              the right side is substituted with the LIVE buffer, so reopening
-              always shows the current unsaved state vs last-saved. */}
+              toContent is ALWAYS substituted with the live buffer — compare
+              only opens for the active tab (the effect above clears it on
+              path mismatch), so the left "Current" pane must show what the
+              tab actually holds. This is also what makes the transfer bar's
+              apply loop coherent: hunk-apply writes the tab, the pane
+              re-renders from it, hunks recompute against fresh content. */}
           {isDiffMode ? (
-            <DiffPane
-              compare={compareState.toHash === 'unsaved'
-                ? { ...compareState, toContent: activeTab.content }
-                : compareState}
-            />
+            <DiffPane compare={{ ...compareState, toContent: activeTab.content }} />
           ) : (
             <ResizablePanels
               editorMode={editorMode}

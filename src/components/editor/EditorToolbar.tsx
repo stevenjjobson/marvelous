@@ -1,6 +1,6 @@
 import {
   Code, BookOpen, Columns2, Eye, GitBranch, Link, Map, X,
-  Save, FileDown, ListTree, Type, Check,
+  Save, FileDown, ListTree, Type, Check, RotateCcw,
 } from 'lucide-react';
 import { useState, useRef, useEffect, Fragment } from 'react';
 import { useEditorStore, editorLanguageForPath, modeDisabledFor } from '../../stores/editorStore';
@@ -130,6 +130,12 @@ export function EditorToolbar({
   const setHistoryOpen = useEditorStore((s) => s.setHistoryOpen);
   const compareState = useEditorStore((s) => s.compareState);
   const clearCompare = useEditorStore((s) => s.clearCompare);
+  // Non-null once the transfer bar has applied a hunk this compare session —
+  // gates the "Restore pre-transfer content" affordance.
+  const preTransferSnapshot = useEditorStore((s) =>
+    compareState ? s.preTransferSnapshots[compareState.path] : undefined
+  );
+  const restorePreTransfer = useEditorStore((s) => s.restorePreTransfer);
   const minimapEnabled = useAppStore((s) => s.minimapEnabled);
   const toggleMinimap = useAppStore((s) => s.toggleMinimap);
   const isDiffMode = compareState !== null;
@@ -157,6 +163,18 @@ export function EditorToolbar({
           >
             <GitBranch size={12} />
           </button>
+          {preTransferSnapshot && (
+            <>
+              <div className="w-px h-3 bg-[var(--color-border)]" />
+              <button
+                title="Restore pre-transfer content"
+                onClick={() => compareState && restorePreTransfer(compareState.path)}
+                className="flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
+              >
+                <RotateCcw size={12} />
+              </button>
+            </>
+          )}
           <div className="w-px h-3 bg-[var(--color-border)]" />
           <button
             title="Close diff"
