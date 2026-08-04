@@ -1,18 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import mermaid from 'mermaid';
 import { useAppStore } from '../../stores/appStore';
-import type { ThemeName } from '../../lib/types';
-
-let mermaidCounter = 0;
-
-// Theme names that have a light background. Used to pick mermaid's 'default'
-// (light) vs 'dark' theme so diagrams remain readable. Update this list if
-// you add another light theme to src/themes/.
-const LIGHT_THEMES: ThemeName[] = ['forge-light', 'paper'];
-
-function pickMermaidTheme(theme: ThemeName): 'default' | 'dark' {
-  return LIGHT_THEMES.includes(theme) ? 'default' : 'dark';
-}
+import { pickMermaidTheme, queueMermaidRender } from '../../lib/mermaid-render';
 
 interface MermaidBlockProps {
   code: string;
@@ -28,26 +16,17 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
 
     let cancelled = false;
 
-    // Mermaid's initialize is global. Re-call it with the right theme on every
-    // render (cheap) so a theme switch immediately re-styles diagrams.
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: pickMermaidTheme(theme),
-      securityLevel: 'strict',
-    });
-
-    // Each render needs a unique id otherwise mermaid reuses a stale element.
-    const renderId = `mermaid-${++mermaidCounter}`;
-
-    mermaid
-      .render(renderId, code)
-      .then(({ svg }) => {
-        if (!cancelled && containerRef.current) {
-          containerRef.current.innerHTML = svg;
-          setError(null);
-        }
+    // Shares one cache and one queue with the live-preview widget and the
+    // expand overlay. Preview used to call mermaid.render directly, which made
+    // it a third uncoordinated caller of the single global renderer — diagrams
+    // could clobber each other when both surfaces painted at once.
+    queueMermaidRender(pickMermaidTheme(theme), code)
+      .then((svg) => {
+        if (cancelled || !containerRef.current) return;
+        containerRef.current.innerHTML = svg;
+        setError(null);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Failed to render diagram');
         }

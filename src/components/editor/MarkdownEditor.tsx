@@ -18,6 +18,7 @@ import { stripDfdLayers } from '../../lib/dfd';
 import { basename } from '../../lib/path';
 import { locateTableCell, escapeCell } from '../../lib/markdown-table-edit';
 import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
+import { pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender } from '../../lib/mermaid-render';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
 
@@ -1365,45 +1366,11 @@ class TableWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
-// Mermaid theme pick — inline-copied (3 lines) from MermaidBlock.tsx ON PURPOSE: that
-// file statically `import`s mermaid, so importing anything from it would drag the
-// ~550KB module into the editor's static chunk. Keep this self-contained.
-const LP_LIGHT_THEMES = ['forge-light', 'paper'];
-function pickMermaidThemeLP(theme: string): 'default' | 'dark' {
-  return LP_LIGHT_THEMES.includes(theme) ? 'default' : 'dark';
-}
-
-let lpMermaidCounter = 0;
-// Rendered-SVG cache keyed by `${mermaidTheme}|${code}` — the COLLAPSED light/dark bucket,
-// not the raw 12-theme name — so cursor moves don't re-run the expensive mermaid.render AND
-// switching between two same-mode themes (e.g. two darks) reuses the cache instead of
-// rendering an identical SVG. Unbounded per session — acceptable, consistent with
-// imageDataUrlCache. Theme is baked into the SVG, so crossing the light↔dark boundary
-// re-themes on the next field rebuild (any cursor move) — a tiny self-healing window.
-const mermaidSvgCache = new Map<string, string>();
-
-// Serialize mermaid renders. mermaid has ONE global renderer (a singleton mermaidAPI +
-// a shared temporary DOM node), so several `mermaid.render` calls in flight at once
-// (multiple diagrams on first paint) clobber each other → diagrams flicker / redraw
-// randomly / swap. A module-level promise chain runs cache-MISS renders one at a time;
-// cache hits stay synchronous and never queue. Each link is wrapped so a failed or hung
-// render surfaces its own error and never deadlocks the queue.
-let mermaidRenderChain: Promise<unknown> = Promise.resolve();
-const MERMAID_RENDER_TIMEOUT_MS = 8000;
-
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('mermaid render timed out')), ms);
-    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
-  });
-}
-
-async function renderMermaidSvg(theme: 'default' | 'dark', code: string): Promise<string> {
-  const { default: mermaid } = await import('mermaid');
-  mermaid.initialize({ startOnLoad: false, theme, securityLevel: 'strict' });
-  const { svg } = await mermaid.render(`lp-mermaid-${++lpMermaidCounter}`, code);
-  return svg;
-}
+// The mermaid cache, render queue, and theme bucketing now live in
+// src/lib/mermaid-render.ts — one shared path for the live widget, the Preview
+// renderer, and the expand overlay, so all three key the same cache and take
+// turns on mermaid's single global renderer. That module carries no static
+// mermaid import, which is what makes it safe to import from here.
 
 // Pre-warm the lazy mermaid chunk once we know the open doc contains a diagram, so the first
 // MermaidWidget render doesn't pay the ~550KB `import('mermaid')` cost inline — the widget's
@@ -1427,7 +1394,7 @@ function warmMermaidChunk() {
 class MermaidWidget extends WidgetType {
   code: string;
   mermaidTheme: 'default' | 'dark'; // collapsed bucket — 12 app themes map to mermaid's binary axis
-  constructor(code: string, theme: string) { super(); this.code = code; this.mermaidTheme = pickMermaidThemeLP(theme); }
+  constructor(code: string, theme: string) { super(); this.code = code; this.mermaidTheme = pickMermaidTheme(theme); }
   // eq + cache on the BUCKET, not the raw theme: a same-mode theme switch yields an identical
   // SVG, so it should reuse the DOM / cache rather than force a redundant re-render.
   eq(other: MermaidWidget) { return other.code === this.code && other.mermaidTheme === this.mermaidTheme; }
@@ -1440,29 +1407,17 @@ class MermaidWidget extends WidgetType {
     const container = document.createElement('div');
     container.className = 'cm-lp-mermaid';
     wrap.appendChild(container);
-    const key = `${this.mermaidTheme}|${this.code}`;
-    const cached = mermaidSvgCache.get(key);
+    const cached = getCachedMermaidSvg(this.mermaidTheme, this.code);
     if (cached) { container.innerHTML = cached; return wrap; }
     container.textContent = 'Rendering diagram…'; // placeholder until the queued render resolves
-    const fail = (err: unknown) => {
-      container.className = 'cm-lp-mermaid-error';
-      container.textContent = `Mermaid error: ${err instanceof Error ? err.message : String(err)}`;
-    };
-    const theme = this.mermaidTheme;
-    const code = this.code;
-    // Queue this cache-miss render behind any in-flight one (mermaidRenderChain) so the
-    // single global renderer is never driven concurrently.
-    mermaidRenderChain = mermaidRenderChain.then(async () => {
-      const ready = mermaidSvgCache.get(key); // another widget may have rendered it while we waited
-      if (ready) { container.innerHTML = ready; return; }
-      try {
-        const svg = await withTimeout(renderMermaidSvg(theme, code), MERMAID_RENDER_TIMEOUT_MS);
-        mermaidSvgCache.set(key, svg);
-        container.innerHTML = svg;
-      } catch (err) {
-        fail(err); // surface the error in this widget AND keep the chain alive
-      }
-    });
+    // Queued behind any in-flight render so mermaid's single global renderer is
+    // never driven concurrently; the queue survives a failure here.
+    queueMermaidRender(this.mermaidTheme, this.code)
+      .then((svg) => { container.innerHTML = svg; })
+      .catch((err: unknown) => {
+        container.className = 'cm-lp-mermaid-error';
+        container.textContent = `Mermaid error: ${err instanceof Error ? err.message : String(err)}`;
+      });
     return wrap;
   }
   ignoreEvent() { return true; }
