@@ -4,7 +4,10 @@ mod git;
 mod launch;
 mod state;
 
-use commands::{config_commands, fs_commands, git_commands, outline_commands, workspace_commands};
+use commands::{
+    config_commands, fs_commands, git_commands, outline_commands, watch_commands,
+    workspace_commands,
+};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -68,6 +71,7 @@ pub fn run() {
             fs_commands::reveal_in_explorer,
             fs_commands::open_path_default,
             outline_commands::markdown_headings,
+            watch_commands::watch_files,
             git_commands::git_repo_status,
             git_commands::git_status_for_path,
             git_commands::git_repo_log,

@@ -2,4 +2,5 @@ pub mod config_commands;
 pub mod fs_commands;
 pub mod git_commands;
 pub mod outline_commands;
+pub mod watch_commands;
 pub mod workspace_commands;

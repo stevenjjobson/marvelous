@@ -101,7 +101,11 @@ interface EditorState {
   updateTabContent: (path: string, content: string) => void;
   markTabClean: (path: string) => void;
   reloadTab: (path: string, content: string) => void;
-  markExternallyModified: (path: string) => void;
+  markExternallyModified: (
+    path: string,
+    stat: { added: number; removed: number },
+    diskText: string,
+  ) => void;
   markExternallyResolved: (path: string) => void;
   setEditorMode: (mode: EditorMode) => void;
   setChatPanelOpen: (open: boolean) => void;
@@ -160,7 +164,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     } else {
       // Store boundary is THE strip point: every entry path (tree click,
       // wikilink, OS open, git revert) yields a pure human-content doc.
-      const clean = { ...tab, content: stripDfdLayers(tab.content) };
+      // The watcher baseline is captured HERE, from the same strip, so the
+      // two can never disagree about what "unchanged" means.
+      const stripped = stripDfdLayers(tab.content);
+      const clean = { ...tab, content: stripped, diskContent: stripped };
       set((state) => ({
         tabs: [...state.tabs, clean],
         activeTabPath: tab.path,
@@ -215,19 +222,41 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // through reloadTab, so a save-in-diff establishes its new baseline here
   // (markTabClean has no callers).
   reloadTab: (path, content) =>
+    set((state) => {
+      const stripped = stripDfdLayers(content);
+      return {
+        tabs: state.tabs.map((t) =>
+          t.path === path
+            ? {
+                ...t,
+                content: stripped,
+                // Adopting disk makes disk the new baseline, which is what
+                // makes a self-write invisible to the watcher.
+                diskContent: stripped,
+                dirty: false,
+                externallyModified: false,
+                pendingDiskContent: undefined,
+                externalWrites: 0,
+                externalStat: undefined,
+              }
+            : t
+        ),
+        preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
+      };
+    }),
+
+  markExternallyModified: (path, stat, diskText) =>
     set((state) => ({
       tabs: state.tabs.map((t) =>
         t.path === path
-          ? { ...t, content: stripDfdLayers(content), dirty: false, externallyModified: false }
+          ? {
+              ...t,
+              externallyModified: true,
+              pendingDiskContent: diskText,
+              externalStat: stat,
+              externalWrites: (t.externalWrites ?? 0) + 1,
+            }
           : t
-      ),
-      preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
-    })),
-
-  markExternallyModified: (path) =>
-    set((state) => ({
-      tabs: state.tabs.map((t) =>
-        t.path === path ? { ...t, externallyModified: true } : t
       ),
     })),
 
@@ -235,10 +264,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // changed-on-disk flag without touching dirty or content. The user
   // accepts that the on-disk version differs and a future Save will
   // overwrite it. reloadTab is the opposite path (adopt the disk side).
+  // Acknowledgement ADVANCES the baseline to the disk state just dismissed:
+  // leave it behind and disk still differs, so the next event — an unrelated
+  // daemon touch, a sync write — re-raises the banner within seconds.
   markExternallyResolved: (path) =>
     set((state) => ({
       tabs: state.tabs.map((t) =>
-        t.path === path ? { ...t, externallyModified: false } : t
+        t.path === path
+          ? {
+              ...t,
+              externallyModified: false,
+              diskContent: t.pendingDiskContent ?? t.diskContent,
+              pendingDiskContent: undefined,
+              externalWrites: 0,
+              externalStat: undefined,
+            }
+          : t
       ),
     })),
 

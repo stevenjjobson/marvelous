@@ -6,7 +6,7 @@ import { DiffPane } from './DiffPane';
 import { ViewerPane } from './ViewerPane';
 import { EditorToolbar } from './EditorToolbar';
 import { SavePanel } from './SavePanel';
-import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock } from 'lucide-react';
+import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock, Columns2 } from 'lucide-react';
 import { EditorSidePanel } from './EditorSidePanel';
 import { OutlineBar } from './OutlineBar';
 import { getActiveEditorView } from './editorViewRef';
@@ -116,8 +116,36 @@ export function EditorPane() {
       // reloadTab strips DFD layers at the store boundary.
       const content = await invoke<string>('read_file', { path: activeTab.path });
       useEditorStore.getState().reloadTab(activeTab.path, content);
+      // Resolving the banner ends the reason the disk compare was open, so
+      // close it and drop back to whatever view was active before Review.
+      // (editorMode is never touched by compare, so clearing restores it.)
+      if (compareState?.fromHash === 'disk') clearCompare();
     } catch (err) {
       setSaveError(`Reload failed: ${err}`);
+    }
+  };
+
+  // Third path off the banner: review the external change block by block
+  // instead of taking all of it (Reload) or none of it (Keep mine). Reuses
+  // the non-commit compare shape SavePanel already opens, so the transfer
+  // bar's ← chevron pulls individual blocks of the other tool's write into
+  // the buffer. Re-reads at click time so a still-running writer can't leave
+  // a stale version on screen.
+  const handleReviewChange = async () => {
+    if (!activeTab) return;
+    try {
+      const diskContent = await invoke<string>('read_file', { path: activeTab.path });
+      useEditorStore.getState().setCompareState({
+        path: activeTab.path,
+        fromHash: 'disk',
+        toHash: 'unsaved',
+        fromLabel: 'On disk now',
+        toLabel: 'Your version',
+        fromContent: diskContent,
+        toContent: '', // substituted with the live buffer at the DiffPane call
+      });
+    } catch (err) {
+      setSaveError(`Compare failed: ${err}`);
     }
   };
 
@@ -132,12 +160,31 @@ export function EditorPane() {
           <RefreshCw size={11} className="shrink-0" />
           <span className="flex-1">
             <span className="font-medium">File changed on disk</span>
+            {/* Size of what the OTHER tool did (baseline vs disk) — never the
+                buffer delta, which would fold in the user's own typing. */}
+            {activeTab.externalStat && (
+              <span className="ml-2 font-mono not-italic">
+                +{activeTab.externalStat.added} −{activeTab.externalStat.removed}
+              </span>
+            )}
+            {(activeTab.externalWrites ?? 0) > 1 && (
+              <span className="ml-1.5 text-[var(--color-text-muted)] not-italic">
+                · {activeTab.externalWrites} writes
+              </span>
+            )}
             <span className="ml-2 text-[var(--color-text-muted)] not-italic">
               {activeTab.dirty
                 ? 'You have unsaved changes — Reload will discard your edits.'
                 : 'Another tool wrote new content.'}
             </span>
           </span>
+          <button
+            onClick={() => { void handleReviewChange(); }}
+            className="px-2 py-0.5 text-[10px] rounded-[var(--radius-sm)] bg-[var(--color-bg-hover)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-active)] cursor-pointer transition-colors flex items-center gap-1"
+            title="Compare against the on-disk version — pull back individual blocks"
+          >
+            <Columns2 size={10} /> Review
+          </button>
           <button
             onClick={() => { void handleReloadFromDisk(); }}
             className="px-2 py-0.5 text-[10px] rounded-[var(--radius-sm)] bg-[var(--color-bg-hover)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-active)] cursor-pointer transition-colors"
@@ -146,7 +193,11 @@ export function EditorPane() {
             Reload
           </button>
           <button
-            onClick={() => useEditorStore.getState().markExternallyResolved(activeTab.path)}
+            onClick={() => {
+              useEditorStore.getState().markExternallyResolved(activeTab.path);
+              // Symmetric with Reload: either resolution ends the compare.
+              if (compareState?.fromHash === 'disk') clearCompare();
+            }}
             className="px-2 py-0.5 text-[10px] rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] cursor-pointer transition-colors"
             title="Dismiss this banner — the next Save will overwrite the on-disk version"
           >

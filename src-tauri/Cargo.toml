@@ -26,6 +26,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 git2 = "0.19"
 dunce = "1"
+notify = "8"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"

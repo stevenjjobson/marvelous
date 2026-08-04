@@ -8,6 +8,22 @@ export interface EditorTab {
   content: string;
   dirty: boolean;
   externallyModified?: boolean;
+  /** Stripped content as last read from — or written to — disk. The baseline
+   *  the file watcher compares against: `content` can't serve, since on a
+   *  dirty tab it holds the user's buffer and every check would report a
+   *  change that isn't there. Stored RAW (EOL untouched) so it can never leak
+   *  into a write and rewrite a CRLF file's bytes; comparisons normalize via
+   *  cleanForDiff instead. */
+  diskContent?: string;
+  /** Disk text as read when the banner was raised. Accepting the banner
+   *  ("Keep mine") promotes this to diskContent — without that the disk still
+   *  differs from the baseline and the very next event re-raises it. */
+  pendingDiskContent?: string;
+  /** External writes seen since the banner was last cleared. */
+  externalWrites?: number;
+  /** Size of what the other tool did — baseline vs disk, NOT disk vs buffer,
+   *  so the user's own unsaved typing is never counted as theirs. */
+  externalStat?: { added: number; removed: number };
   /** Non-null: read-only iframe viewer tab (content stays ''; never saved). */
   viewerKind?: 'pdf' | 'html';
 }

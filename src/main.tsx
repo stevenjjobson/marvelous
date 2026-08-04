@@ -8,6 +8,7 @@ import { useWorkspaceStore } from './stores/workspaceStore';
 import { markConfigHydrated, configHydrated } from './lib/hydration';
 import { drainLaunchFiles, initSystemOpenListener } from './lib/open-from-system';
 import { initCloseGuard } from './lib/close-guard';
+import { initFileWatcher } from './lib/file-watcher';
 import type { ThemeName } from './lib/types';
 
 // Entry module — editing this file forces a full vite reload (useful when a
@@ -67,6 +68,10 @@ void configHydrated.then(() => drainLaunchFiles());
 
 // Close interception (dirty-tab guard) — same module-scope rule.
 initCloseGuard();
+
+// External-change detection for open tabs (watch set + focus reconcile) —
+// same module-scope rule: an App effect would double-count every write.
+initFileWatcher();
 
 // Repo-monitor refresh wiring (pin-list subscription + focus listener)
 // lives in workspaceStore next to refreshPinStatuses — hydration's
