@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useFileOperations } from '../../hooks/useFileOperations';
+import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
 
 // mermaid is ~550 KB gz and only needed when markdown contains a mermaid
 // code fence. Lazy-load so the dependency is pulled on first render of a
@@ -160,9 +161,17 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
             return <a href={href} className="text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] underline">{children}</a>;
           },
           blockquote: ({ children }) => <blockquote className="border-l-3 border-[var(--color-accent)] pl-4 italic text-[var(--color-text-muted)] my-3">{children}</blockquote>,
-          table: ({ children }) => <div className="overflow-x-auto mb-3"><table className="w-full text-sm border-collapse">{children}</table></div>,
-          th: ({ children }) => <th className="border border-[var(--color-border)] px-3 py-1.5 bg-[var(--color-bg-secondary)] text-left font-semibold text-[var(--color-text-primary)]">{children}</th>,
-          td: ({ children }) => <td className="border border-[var(--color-border)] px-3 py-1.5 text-[var(--color-text-secondary)]">{children}</td>,
+          // w-max, not w-full: a table forced to 100% can never exceed its
+          // container, so the overflow-x on the wrapper had nothing to scroll and
+          // auto table layout wrapped every cell to fit instead. Sizing to content
+          // and capping individual cells (TABLE_CELL_MAX_CH) lets a many-column
+          // data table scroll with its rows aligned while a prose table still fits.
+          // w-0 min-w-full seals the scroll at the table (see cm-lp-table-scroll):
+          // without it the table's max-content width inflates the prose column and
+          // paragraphs outside the table stop wrapping at the pane edge.
+          table: ({ children }) => <div className="w-0 min-w-full overflow-x-auto mb-3"><table className="w-max max-w-none text-sm border-collapse">{children}</table></div>,
+          th: ({ children }) => <th style={{ maxWidth: `${TABLE_CELL_MAX_CH}ch` }} className="border border-[var(--color-border)] px-3 py-1.5 bg-[var(--color-bg-secondary)] text-left font-semibold text-[var(--color-text-primary)]">{children}</th>,
+          td: ({ children }) => <td style={{ maxWidth: `${TABLE_CELL_MAX_CH}ch` }} className="border border-[var(--color-border)] px-3 py-1.5 text-[var(--color-text-secondary)]">{children}</td>,
           hr: () => <hr className="border-[var(--color-border)] my-6" />,
         }}
       >{processed}</ReactMarkdown>

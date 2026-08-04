@@ -17,6 +17,7 @@ import { openFileByPath } from '../../lib/open-file';
 import { stripDfdLayers } from '../../lib/dfd';
 import { basename } from '../../lib/path';
 import { locateTableCell, escapeCell } from '../../lib/markdown-table-edit';
+import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
 
@@ -374,27 +375,48 @@ export const editorTheme = EditorView.theme({
     borderBottom: '2px solid var(--color-border)',
   },
   // Table (Track 5e) — block widget rendered read-only from the markdown source.
-  '.cm-lp-table': {
-    // display:block + overflowX makes a wide table its OWN horizontal scroll box, so it
-    // never pushes the whole editor into a horizontal scroll (Track 5e crosscut).
+  // The scroll box is the WRAPPER, not the table: an element cannot both size to
+  // its content and scroll itself, and sizing to content is what a wide table
+  // needs. Putting overflowX on the table (as this did until 2026-08-04) left the
+  // table constrained to the container, so auto table layout wrapped every cell to
+  // fit and the overflow never fired.
+  '.cm-lp-table-scroll': {
     display: 'block',
     overflowX: 'auto',
-    maxWidth: '100%',
-    borderCollapse: 'collapse',
-    // Vertical spacing is PADDING, not margin. CM6 measures a block widget's height via
-    // getBoundingClientRect().height (the border-box) to build the height map that
-    // positions BOTH the line-number gutter and the structure gutter — and margins live
-    // OUTSIDE the border-box. An 8px-top+8px-bottom margin would be 16px of real layout
-    // height the gutters never count, drifting them up by 16px per table and accumulating
-    // down the document (and never self-correcting, since getBoundingClientRect never
-    // includes margin). Padding is inside the border-box → measured → gutters stay aligned.
-    // The table bg is transparent, so 8px padding reads identically to the old margin gap.
+    // width:0 + min-width:100%, NOT max-width:100%. A scroll box still reports its
+    // MAX-content width to the parent's intrinsic sizing, so with max-width the wide
+    // table inflated the whole content column and every paragraph outside the table
+    // stretched with it. A specified width of 0 contributes nothing upward (the
+    // percentage min-width is cyclic during that pass, so it resolves to 0 too),
+    // while min-width:100% still fills the pane once the parent width is definite.
+    // Net effect: the scroll is sealed at the object, which is the point.
+    width: 0,
+    minWidth: '100%',
+    // Vertical spacing is PADDING, not margin, and it belongs on whichever element
+    // is the widget ROOT (now this wrapper). CM6 measures a block widget's height
+    // via getBoundingClientRect().height (the border-box) to build the height map
+    // that positions BOTH the line-number gutter and the structure gutter — and
+    // margins live OUTSIDE the border-box. An 8px-top+8px-bottom margin would be
+    // 16px of real layout height the gutters never count, drifting them up by 16px
+    // per table and accumulating down the document (never self-correcting, since
+    // getBoundingClientRect never includes margin). Padding is inside the
+    // border-box → measured → gutters stay aligned. The table bg is transparent,
+    // so 8px padding reads identically to the old margin gap.
     padding: '8px 0',
+  },
+  '.cm-lp-table': {
+    // Natural unwrapped width — this is what gives the wrapper something to scroll.
+    width: 'max-content',
+    maxWidth: 'none',
+    borderCollapse: 'collapse',
     fontSize: '0.95em',
   },
   '.cm-lp-table th, .cm-lp-table td': {
     border: '1px solid var(--color-border)',
     padding: '4px 10px',
+    // The one brake on width: max-content. Without it a single sentence-length
+    // cell drags the whole table out past any useful scroll distance.
+    maxWidth: `${TABLE_CELL_MAX_CH}ch`,
   },
   '.cm-lp-table th': {
     backgroundColor: 'var(--color-bg-secondary)',
@@ -1247,8 +1269,13 @@ class TableWidget extends WidgetType {
   // correct write-back range; the table re-mount is cheap (pure DOM, no async).
   eq(other: TableWidget) { return other.src === this.src && other.from === this.from && other.to === this.to; }
   toDOM(view: EditorView) {
+    // The widget ROOT is the scroll wrapper — the table inside it sizes to its
+    // own content, which is the only way a wide table has anything to scroll.
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-lp-table-scroll';
     const table = document.createElement('table');
     table.className = 'cm-lp-table';
+    wrap.appendChild(table);
     try {
       const splitCells = (line: string): string[] => {
         const cells: string[] = [];
@@ -1265,7 +1292,7 @@ class TableWidget extends WidgetType {
         return cells.map((c) => c.trim().replace(/\\\|/g, '|'));
       };
       const lines = this.src.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
-      if (lines.length < 2) { table.textContent = this.src; return table; }     // not a real table — show source
+      if (lines.length < 2) { table.textContent = this.src; return wrap; }      // not a real table — show source
       const header = splitCells(lines[0]);
       const aligns = splitCells(lines[1]).map((d) => {
         const l = d.startsWith(':'), r = d.endsWith(':');
@@ -1333,7 +1360,7 @@ class TableWidget extends WidgetType {
     } catch {
       table.textContent = this.src; // fail-soft — show source rather than a broken render
     }
-    return table;
+    return wrap;
   }
   ignoreEvent() { return true; }
 }

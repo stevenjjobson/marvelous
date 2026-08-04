@@ -76,23 +76,40 @@ body {
   flex-direction: column;
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* Scrollbar styling — hidden at rest, revealed while the pointer is inside the
+   scrolling region. The 8px track is reserved either way, so revealing a thumb
+   only changes its color and can never reflow content. */
+
+/* Fallback tokens. Only 5 of the 12 themes declare these; an undefined custom
+   property makes `background` invalid at computed-value time, which resolves to
+   the initial value — transparent — so those 7 themes have had no visible
+   scrollbar thumb at all. Declared on :root so the 5 tuned values still win
+   (an attribute selector outranks :root) and no future theme ships tokenless. */
+:root {
+  --scrollbar-thumb: var(--color-border);
+  --scrollbar-track: transparent;
 }
 
-::-webkit-scrollbar-track {
-  background: var(--scrollbar-track);
+/* Standard scrollbar-color rather than ::-webkit-scrollbar pseudo-elements.
+   Chromium does not reliably repaint those pseudo-elements when an ANCESTOR's
+   :hover state changes, which left a table's horizontal thumb painted after the
+   pointer had moved off it. scrollbar-color is an ordinary property on the
+   scroller itself, so it goes through normal style invalidation and hides again
+   every time. Cost of the switch: the thumb loses its 4px border-radius (not
+   expressible without the pseudo-elements) and `thin` is Chromium's metric
+   rather than an exact 8px. Both panes of the diff get the same metric, so the
+   equal-width invariant DiffPane depends on still holds. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-muted);
+/* :hover matches ancestors too, so pointing at a wide table reveals BOTH that
+   table's horizontal thumb and the document's vertical one — every scroller the
+   pointer is currently inside. A nested scroller the pointer is NOT inside
+   still matches the bare `*` rule above and stays hidden. */
+*:hover {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 /* Selection */
