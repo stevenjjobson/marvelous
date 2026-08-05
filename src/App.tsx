@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, lazy, Suspense } from 'react';
 import { openSearchPanel } from '@codemirror/search';
 import { FolderOpen, FolderTree, HardDrive } from 'lucide-react';
 import { EditorPane } from './components/editor/EditorPane';
@@ -14,6 +14,13 @@ import { useEditorStore } from './stores/editorStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
 import { chooseFolder } from './lib/config';
 import { getActiveEditorView } from './components/editor/editorViewRef';
+
+// Lazy AND mounted only while a diagram is open: the overlay reaches the mermaid
+// renderer, and anything statically reachable from App would pull that ~550KB
+// module into the startup chunk.
+const DiagramOverlay = lazy(() =>
+  import('./components/editor/DiagramOverlay').then((m) => ({ default: m.DiagramOverlay })),
+);
 
 // Side-by-side badge toggle at the top of the sidebar: the workspace's own
 // markdown tree vs a lazy Windows-style Explorer rooted at the user folder.
@@ -97,6 +104,7 @@ export default function App() {
   const tabs = useEditorStore((s) => s.tabs);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const headerCollapsed = useAppStore((s) => s.headerCollapsed);
+  const expandedDiagram = useAppStore((s) => s.expandedDiagram);
 
   // Ctrl+S opens the save panel (visible-impact save); Ctrl+S again while
   // it is open confirms instantly. Ctrl+Shift+S = save-as. Ctrl+F opens
@@ -195,6 +203,11 @@ export default function App() {
       </div>
       <StatusBar />
       <CloseGuard />
+      {expandedDiagram && (
+        <Suspense fallback={null}>
+          <DiagramOverlay code={expandedDiagram.code} mermaidTheme={expandedDiagram.mermaidTheme} />
+        </Suspense>
+      )}
     </div>
   );
 }

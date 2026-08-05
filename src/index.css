@@ -90,6 +90,14 @@ body {
   --scrollbar-track: transparent;
 }
 
+/* Preview mermaid: the transform layer spans the panel's full width, so
+   justify-content:center now centres the layer rather than the diagram — the
+   SVG has to centre itself. Mirrors .cm-lp-mermaid svg in the editor theme. */
+.md-mermaid-layer svg {
+  display: block;
+  margin-inline: auto;
+}
+
 /* Standard scrollbar-color rather than ::-webkit-scrollbar pseudo-elements.
    Chromium does not reliably repaint those pseudo-elements when an ANCESTOR's
    :hover state changes, which left a table's horizontal thumb painted after the

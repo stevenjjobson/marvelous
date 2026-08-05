@@ -25,6 +25,11 @@ interface AppState {
    *  preventDefaults everything (Alt+F4 spam mid-save must not destroy
    *  under a pending save/checkpoint). */
   closeGuardOpen: boolean;
+  /** Diagram opened in the full-window expand overlay, or null. Carries the
+   *  RESOLVED light/dark bucket rather than the app theme so the overlay keys
+   *  the same render-cache entry the inline diagram is showing — a widget's SVG
+   *  can legitimately lag the store theme for a beat after a theme switch. */
+  expandedDiagram: { code: string; mermaidTheme: 'default' | 'dark' } | null;
 
   setTheme: (theme: ThemeName) => void;
   setUiFont: (font: string | null) => void;
@@ -38,6 +43,7 @@ interface AppState {
   toggleHeader: () => void;
   toggleMinimap: () => void;
   setCloseGuardOpen: (open: boolean) => void;
+  setExpandedDiagram: (d: { code: string; mermaidTheme: 'default' | 'dark' } | null) => void;
 }
 
 function applyFontVar(name: '--font-ui' | '--font-editor' | '--font-preview', value: string | null) {
@@ -84,6 +90,7 @@ export const useAppStore = create<AppState>((set) => ({
   headerCollapsed: localStorage.getItem('marvelous-header-collapsed') === 'true',
   minimapEnabled: localStorage.getItem('marvelous-minimap') !== 'false',
   closeGuardOpen: false,
+  expandedDiagram: null,
 
   setTheme: (theme) => {
     localStorage.setItem('marvelous-theme', theme);
@@ -124,6 +131,7 @@ export const useAppStore = create<AppState>((set) => ({
   toggleHeader: () => togglePersisted('marvelous-header-collapsed', 'headerCollapsed'),
   toggleMinimap: () => togglePersisted('marvelous-minimap', 'minimapEnabled'),
   setCloseGuardOpen: (open) => set({ closeGuardOpen: open }),
+  setExpandedDiagram: (d) => set({ expandedDiagram: d }),
 }));
 
 // One shared localStorage-persisted boolean toggle for the three flags above.

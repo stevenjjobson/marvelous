@@ -1,18 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
+import { RotateCcw, Maximize2 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { pickMermaidTheme, queueMermaidRender } from '../../lib/mermaid-render';
+import { attachPanZoom, type PanZoomHandle } from '../../lib/pan-zoom';
 
 interface MermaidBlockProps {
   code: string;
 }
 
+const CTRL_BTN =
+  'flex h-[22px] w-[22px] items-center justify-center rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] hover:border-[var(--color-accent)] hover:text-[var(--color-text-primary)] cursor-pointer';
+
 export function MermaidBlock({ code }: MermaidBlockProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const handleRef = useRef<PanZoomHandle | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [zoomed, setZoomed] = useState(false);
   const theme = useAppStore((s) => s.theme);
+  const setExpandedDiagram = useAppStore((s) => s.setExpandedDiagram);
 
   useEffect(() => {
-    if (!containerRef.current || !code.trim()) return;
+    const viewport = viewportRef.current;
+    const layer = layerRef.current;
+    if (!viewport || !layer || !code.trim()) return;
 
     let cancelled = false;
 
@@ -22,9 +33,21 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
     // could clobber each other when both surfaces painted at once.
     queueMermaidRender(pickMermaidTheme(theme), code)
       .then((svg) => {
-        if (cancelled || !containerRef.current) return;
-        containerRef.current.innerHTML = svg;
+        if (cancelled || !layerRef.current) return;
+        // innerHTML targets the LAYER — a div React rendered with no children of
+        // its own. Writing it into a container React also populated would leave
+        // React believing it still owned the nodes this just deleted, and the
+        // next unmount would throw NotFoundError out of the commit phase. There
+        // is no error boundary, so that is a white screen.
+        layerRef.current.innerHTML = svg;
         setError(null);
+        try {
+          handleRef.current = attachPanZoom(viewport, layer, {
+            onChange: (st) => setZoomed(st.scale > 1),
+          });
+        } catch {
+          // A static diagram is an acceptable degradation; a broken pane is not.
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -34,6 +57,8 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
 
     return () => {
       cancelled = true;
+      handleRef.current?.detach();
+      handleRef.current = null;
     };
   }, [code, theme]);
 
@@ -48,8 +73,26 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
 
   return (
     <div
-      ref={containerRef}
-      className="my-3 flex justify-center bg-[var(--color-bg-primary)] rounded-[var(--radius-md)] p-4 overflow-x-auto"
-    />
+      ref={viewportRef}
+      className="group relative my-3 flex justify-center bg-[var(--color-bg-primary)] rounded-[var(--radius-md)] p-4 overflow-hidden"
+    >
+      {/* Transform target, sized to the viewport's full content width so the
+          SVG's width:100% resolves exactly as it did before this layer existed. */}
+      <div ref={layerRef} className="md-mermaid-layer flex-1 min-w-0" />
+      <div className="absolute top-1 right-1 z-10 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        {zoomed && (
+          <button onClick={() => handleRef.current?.reset()} title="Reset zoom" className={CTRL_BTN}>
+            <RotateCcw size={12} />
+          </button>
+        )}
+        <button
+          onClick={() => setExpandedDiagram({ code, mermaidTheme: pickMermaidTheme(theme) })}
+          title="Expand diagram"
+          className={CTRL_BTN}
+        >
+          <Maximize2 size={12} />
+        </button>
+      </div>
+    </div>
   );
 }

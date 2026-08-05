@@ -18,7 +18,8 @@ import { stripDfdLayers } from '../../lib/dfd';
 import { basename } from '../../lib/path';
 import { locateTableCell, escapeCell } from '../../lib/markdown-table-edit';
 import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
-import { pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender } from '../../lib/mermaid-render';
+import { pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender, mermaidCacheKey } from '../../lib/mermaid-render';
+import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/pan-zoom';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
 
@@ -446,8 +447,68 @@ export const editorTheme = EditorView.theme({
     backgroundColor: 'var(--color-bg-primary)',
     borderRadius: 'var(--radius-md)',
     padding: '8px',
-    overflowX: 'auto',
+    // Was overflowX:auto, which never had anything to scroll: mermaid emits the
+    // SVG at width:100% with a max-width, so a diagram always auto-fits its
+    // column and can't overflow. Zoom is what makes content exceed this box now,
+    // and it is clipped here rather than scrolled — panning is the way out.
+    overflow: 'hidden',
+    // Anchors the control cluster, which is absolute so it adds no layout height.
+    position: 'relative',
   },
+  // The transform target. flex:1 1 100% + min-width:0 makes this EXACTLY the
+  // panel's content width, so the SVG's width:100% resolves against the same box
+  // it did before this layer existed. Against a shrink-to-fit intermediate it
+  // would resolve to max-content instead, changing the diagram's painted size
+  // and with it this widget's MEASURED height — which drifts both gutters
+  // cumulatively down the document, since CM6 builds its height map from that.
+  '.cm-lp-mermaid-layer': {
+    flex: '1 1 100%',
+    minWidth: 0,
+    // Must NOT stretch. A flex item defaults to align-items:stretch, which would
+    // pin this layer to the viewport's height — and pan/zoom measures THIS
+    // element to decide whether there is anything to pan. Stretched, a diagram
+    // taller than its viewport reports as fitting, and vertical panning is dead
+    // at every zoom level. Sizing to content is what makes tall diagrams
+    // reachable.
+    alignSelf: 'flex-start',
+  },
+  // justify-content:center now centres the full-width layer rather than the SVG,
+  // so the SVG has to centre itself.
+  '.cm-lp-mermaid svg': {
+    display: 'block',
+    marginInline: 'auto',
+  },
+  '.cm-lp-mermaid-controls': {
+    position: 'absolute',
+    top: '4px',
+    right: '4px',
+    display: 'flex',
+    gap: '4px',
+    opacity: 0,
+    transition: 'opacity 120ms ease',
+    zIndex: 1,
+  },
+  '.cm-lp-mermaid:hover .cm-lp-mermaid-controls': { opacity: 1 },
+  '.cm-lp-mermaid-btn': {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '22px',
+    height: '22px',
+    padding: 0,
+    border: '1px solid var(--color-border)',
+    borderRadius: 'var(--radius-sm)',
+    backgroundColor: 'var(--color-bg-secondary)',
+    color: 'var(--color-text-secondary)',
+    cursor: 'pointer',
+  },
+  '.cm-lp-mermaid-btn:hover': {
+    color: 'var(--color-text-primary)',
+    borderColor: 'var(--color-accent)',
+  },
+  // Reset earns its place only once there is a zoom to undo.
+  '.cm-lp-mermaid-reset': { display: 'none' },
+  '.cm-lp-mermaid-zoomed .cm-lp-mermaid-reset': { display: 'flex' },
   '.cm-lp-mermaid-error': {
     color: 'var(--color-error)',
     fontStyle: 'italic',
@@ -1372,6 +1433,37 @@ class TableWidget extends WidgetType {
 // turns on mermaid's single global renderer. That module carries no static
 // mermaid import, which is what makes it safe to import from here.
 
+// Per-diagram zoom, keyed the SAME way as the SVG cache so the two line up.
+// It has to live outside the widget: CM keeps widget DOM only for the rendered
+// viewport, so scrolling a diagram far out of view and back destroys and
+// rebuilds it — as does editing the fence, switching light/dark, and the
+// gutter-click reveal round-trip. Without this, zoom would silently reset on
+// all four. Entries exist only while zoomed (see the onChange below).
+const mermaidZoomState = new Map<string, PanZoomState>();
+
+// Widget root → its pan/zoom detach. A WeakMap so a destroyed widget's entry
+// goes with it; MermaidWidget.destroy is what actually calls the detach.
+const mermaidDetach = new WeakMap<HTMLElement, () => void>();
+
+const MERMAID_RESET_ICON =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>';
+
+const MERMAID_EXPAND_ICON =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
+
+/** Control-cluster button. `mousedown` is suppressed because a real button
+ *  inside the content DOM natively blurs .cm-content — the caret would vanish
+ *  on every click. The click still fires. */
+function mkMermaidButton(cls: string, icon: string, title: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.className = `cm-lp-mermaid-btn ${cls}`.trim();
+  b.innerHTML = icon;
+  b.title = title;
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
+  return b;
+}
+
 // Pre-warm the lazy mermaid chunk once we know the open doc contains a diagram, so the first
 // MermaidWidget render doesn't pay the ~550KB `import('mermaid')` cost inline — the widget's
 // own import() then resolves the already-cached module (or joins the in-flight load). Idempotent
@@ -1404,21 +1496,69 @@ class MermaidWidget extends WidgetType {
     // panel holds the rendered SVG / placeholder / error and stays margin-free.
     const wrap = document.createElement('div');
     wrap.className = 'cm-lp-mermaid-wrap';
-    const container = document.createElement('div');
-    container.className = 'cm-lp-mermaid';
-    wrap.appendChild(container);
-    const cached = getCachedMermaidSvg(this.mermaidTheme, this.code);
-    if (cached) { container.innerHTML = cached; return wrap; }
-    container.textContent = 'Rendering diagram…'; // placeholder until the queued render resolves
+    const panel = document.createElement('div');
+    panel.className = 'cm-lp-mermaid';
+    const layer = document.createElement('div');
+    layer.className = 'cm-lp-mermaid-layer';
+    panel.appendChild(layer);
+    wrap.appendChild(panel);
+
+    const bucket = this.mermaidTheme;
+    const code = this.code;
+    const key = mermaidCacheKey(bucket, code);
+
+    let handle: PanZoomHandle | null = null;
+    const controls = document.createElement('div');
+    controls.className = 'cm-lp-mermaid-controls';
+    controls.appendChild(
+      mkMermaidButton('cm-lp-mermaid-reset', MERMAID_RESET_ICON, 'Reset zoom', () => handle?.reset()),
+    );
+    controls.appendChild(
+      mkMermaidButton('', MERMAID_EXPAND_ICON, 'Expand diagram', () => {
+        useAppStore.getState().setExpandedDiagram({ code, mermaidTheme: bucket });
+      }),
+    );
+    panel.appendChild(controls);
+
+    // Attaches only once the SVG is in the layer — bounds measured before that
+    // would be a placeholder text node's. Fail-soft: toDOM runs inside CM's view
+    // update, OUTSIDE the try/catch that guards decoration building, so a throw
+    // here would break the editor's render rather than one diagram.
+    const wire = () => {
+      try {
+        handle = attachPanZoom(panel, layer, {
+          initial: mermaidZoomState.get(key),
+          onChange: (st) => {
+            if (st.scale > 1) mermaidZoomState.set(key, st);
+            else mermaidZoomState.delete(key);
+            panel.classList.toggle('cm-lp-mermaid-zoomed', st.scale > 1);
+          },
+        });
+        panel.classList.toggle('cm-lp-mermaid-zoomed', (mermaidZoomState.get(key)?.scale ?? 1) > 1);
+        mermaidDetach.set(wrap, handle.detach);
+      } catch { /* degrade to a plain static diagram */ }
+    };
+
+    const cached = getCachedMermaidSvg(bucket, code);
+    if (cached) { layer.innerHTML = cached; wire(); return wrap; }
+    layer.textContent = 'Rendering diagram…'; // placeholder until the queued render resolves
     // Queued behind any in-flight render so mermaid's single global renderer is
     // never driven concurrently; the queue survives a failure here.
-    queueMermaidRender(this.mermaidTheme, this.code)
-      .then((svg) => { container.innerHTML = svg; })
+    queueMermaidRender(bucket, code)
+      .then((svg) => { layer.innerHTML = svg; wire(); })
       .catch((err: unknown) => {
-        container.className = 'cm-lp-mermaid-error';
-        container.textContent = `Mermaid error: ${err instanceof Error ? err.message : String(err)}`;
+        // Replaces the whole panel, so a failed diagram carries no controls and
+        // nothing to zoom.
+        panel.className = 'cm-lp-mermaid-error';
+        panel.textContent = `Mermaid error: ${err instanceof Error ? err.message : String(err)}`;
       });
     return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    const detach = mermaidDetach.get(dom);
+    if (!detach) return;
+    mermaidDetach.delete(dom);
+    try { detach(); } catch { /* teardown must never throw into CM */ }
   }
   ignoreEvent() { return true; }
 }
