@@ -354,7 +354,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           this.scheduleBars(true); // debounce while typing
         }
         // Measured heights replacing estimates moves every row below them.
-        else if (u.geometryChanged) { this.invalidateBand(); this.scheduleBars(false); }
+        // DEBOUNCED: an asynchronously-rendered widget (mermaid) reports its
+        // height as a geometry change, and repainting synchronously on each
+        // report puts the minimap back in the measure cycle the widget is
+        // still trying to settle in. Coalescing lets the widgets finish first.
+        else if (u.geometryChanged) { this.invalidateBand(); this.scheduleBars(true); }
         else {
           const dl = this.diffLinesDelta(u);
           if (dl === 'first') { this.invalidateBand(); this.scheduleBars(false); } // compare-open bands, no lag
@@ -921,7 +925,35 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           table = null;
         };
 
-        for (let i = 1; i <= doc.lines; i++) {
+        // Bound the sweep to the band. lineBlockAt() is a LAYOUT READ, and
+        // running one per line across the whole document on every repaint put
+        // real pressure on CodeMirror's measure cycle — enough to stop
+        // asynchronously-rendered widgets (mermaid) from settling, since each
+        // of their height reports triggers another full sweep. Culling the
+        // drawing was not enough; the reads themselves had to go.
+        //
+        // Fence and frontmatter state cannot simply be skipped, so it is
+        // pre-scanned over the lines above the band using iterLines, which
+        // touches text only and performs no layout work at all.
+        let startLine = 1;
+        {
+          const topDocY = Math.max(0, origin / k);
+          if (topDocY > 0) {
+            const b = view.lineBlockAtHeight(topDocY);
+            startLine = doc.lineAt(b.from).number;
+          }
+          if (startLine > 1) {
+            let n = 1;
+            for (const t of doc.iterLines(1, startLine)) {
+              if (/^\s*(```|~~~)/.test(t)) inFence = !inFence;
+              else if (n === 1 && t.trim() === '---') inFrontmatter = true;
+              else if (inFrontmatter && t.trim() === '---') inFrontmatter = false;
+              n++;
+            }
+          }
+        }
+
+        for (let i = startLine; i <= doc.lines; i++) {
           const line = doc.line(i);
           const text = line.text;
           // Span window for this line. Lines advance monotonically and spans
@@ -941,6 +973,13 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const block = view.lineBlockAt(line.from);
           const yTop = block.top * k - origin;
           const yBot = (block.top + block.height) * k - origin;
+          // Past the band: flush any open object so it still draws, then stop.
+          if (yTop > H) {
+            flushFence();
+            flushTable();
+            flushMath();
+            break;
+          }
           const blockH = Math.max(1, block.height * k - (perChar ? 0.15 : 0.4));
           // A block far taller than its text needs is a RENDERED WIDGET — a
           // live-mode table, mermaid diagram or math block. Its source lines
