@@ -41,6 +41,8 @@ function SidebarModeToggle() {
       title={title}
       className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[10px] rounded-full cursor-pointer transition-colors
         ${active
+          // Plain tint is safe again — the sidebar is outlined now, not washed,
+          // so there is no accent-muted surface for this to dissolve into.
           ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
           : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
         }`}
@@ -178,8 +180,14 @@ export default function App() {
       <div className="flex-1 flex overflow-hidden">
         {workspace ? (
           <>
+            {/* Outlined, not washed: the accent rings the whole pane as an
+                inset rounded card, so the tint stays a thin signal rather than
+                a full surface while still matching the status bar's sidebar
+                tab. overflow-hidden is load-bearing — the mode toggle's bottom
+                rule and the tree's scroll area would otherwise square off the
+                corners they run into. */}
             {!sidebarCollapsed && (
-              <aside className="w-[230px] shrink-0 flex flex-col bg-[var(--color-bg-secondary)] border-r border-[var(--color-border)]">
+              <aside className="w-[230px] shrink-0 m-1.5 flex flex-col overflow-hidden bg-[var(--color-bg-secondary)] border border-[var(--color-accent)] rounded-[var(--radius-md)]">
                 <SidebarModeToggle />
                 <SidebarBody />
               </aside>

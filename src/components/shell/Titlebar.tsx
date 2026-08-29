@@ -44,9 +44,23 @@ export function Titlebar() {
       <button
         onClick={toggleHeader}
         title={headerCollapsed ? 'Show repo bar' : 'Hide repo bar'}
-        className="h-full px-2.5 flex items-center justify-center text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] transition-colors"
+        className="h-full px-2 flex items-end group cursor-pointer"
       >
-        {headerCollapsed ? <PanelTopOpen size={13} /> : <PanelTopClose size={13} />}
+        {/* Tab, not a button: while the repo bar is showing, this docks to the
+            titlebar's bottom edge wearing the bar's own accent tint, with no
+            bottom border and a -1px nudge so it covers the titlebar rule and
+            reads as physically continuous with the band below. Collapsed, it
+            undocks into a free-floating outlined chip — the shape itself says
+            whether anything is attached. */}
+        <span
+          className={`flex items-center justify-center w-[26px] h-[21px] border border-[var(--color-border)] transition-colors group-hover:bg-[var(--color-bg-hover)]
+            ${headerCollapsed
+              ? 'mb-[5px] rounded-[var(--radius-sm)] bg-transparent text-[var(--color-text-muted)] group-hover:text-[var(--color-text-primary)]'
+              : 'relative z-10 -mb-px rounded-t-[var(--radius-sm)] border-b-0 bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+            }`}
+        >
+          {headerCollapsed ? <PanelTopOpen size={13} /> : <PanelTopClose size={13} />}
+        </span>
       </button>
       <div className="w-px h-4 self-center bg-[var(--color-border)] shrink-0" />
       <div className="flex h-full shrink-0">

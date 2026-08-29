@@ -59,7 +59,7 @@ export function WorkspacePins() {
   ];
 
   return (
-    <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto px-1">
+    <div className="flex-1 min-w-0 flex items-center justify-center gap-1.5 overflow-x-auto px-1">
       {pins.map((path) => {
         const active = workspace?.path === path;
         return (
@@ -68,9 +68,15 @@ export function WorkspacePins() {
             title={monitorTitle(path, pinStatuses[path])}
             onClick={() => { if (!active) void openWorkspaceAndRemember(path); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
-            className={`flex items-center gap-1.5 px-2 py-0.5 text-[10px] rounded-full whitespace-nowrap cursor-pointer transition-colors
+            className={`flex items-center gap-1.5 px-2.5 py-0.5 text-[12px] rounded-full whitespace-nowrap cursor-pointer transition-colors
               ${active
-                ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
+                // Opaque chip + accent ring, not the muted tint: the header
+                // band now wears accent-muted itself, so the old chip would
+                // vanish into it. Solid-accent fill was the other option, but
+                // accent-on-dark text falls under 4:1 in some themes — an
+                // opaque bg-primary chip keeps the app's standard
+                // accent-on-primary contrast and still lifts off the band.
+                ? 'bg-[var(--color-bg-primary)] text-[var(--color-accent)] ring-1 ring-[var(--color-accent)] font-medium'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
               }`}
           >
