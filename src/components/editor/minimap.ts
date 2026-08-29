@@ -113,43 +113,63 @@ const GLYPH_MIN_H = 3;
  *  A pathological single-line document (minified JSON, a giant table row)
  *  would otherwise turn one drawRuns call into thousands of blits. */
 const MAX_WRAP_ROWS = 64;
-const ATLAS_CACHE = new Map<string, HTMLCanvasElement>();
-const ATLAS_CACHE_MAX = 120;
+/** Rasterization size for the atlas. Deliberately comfortable rather than
+ *  minimap-sized: asking the font rasterizer for a ~2px glyph saturates its
+ *  cell and bleeds into its neighbours, which erases the very spacing that
+ *  makes text look like text. Rendering big and letting drawImage downsample
+ *  is what produces clean per-character ink density.
+ *
+ *  Crucially the blit scales each axis INDEPENDENTLY, so column width no
+ *  longer constrains glyph height — the cell is squashed to whatever the row
+ *  provides, exactly as VS Code's minimap does. Preserving the font's aspect
+ *  ratio was never the goal; filling the cell with representative ink is. */
+const ATLAS_PX = 16;
+interface GlyphAtlas { canvas: HTMLCanvasElement; cellW: number; cellH: number }
+// Keyed by (color, font) ONLY — scale is applied at blit time, so a document
+// resize or a scroll cannot invalidate these.
+const ATLAS_CACHE = new Map<string, GlyphAtlas>();
+const ATLAS_CACHE_MAX = 48;
 
-function glyphAtlas(cw: number, ch: number, dpr: number, color: string, font: string) {
-  // Quantized: row height varies continuously with document length, so without
-  // this the cache would take a fresh entry on every scale nudge.
-  const qw = Math.round(cw * 4) / 4;
-  const qh = Math.round(ch * 4) / 4;
-  const key = `${qw}|${qh}|${dpr}|${color}|${font}`;
+function glyphAtlas(color: string, font: string): GlyphAtlas {
+  const key = `${color}|${font}`;
   const hit = ATLAS_CACHE.get(key);
   if (hit) return hit;
 
-  const cvs = document.createElement('canvas');
-  cvs.width = Math.max(1, Math.ceil(qw * GLYPH_N * dpr));
-  cvs.height = Math.max(1, Math.ceil(qh * dpr));
-  const c = cvs.getContext('2d');
+  const canvas = document.createElement('canvas');
+  const spec = `${ATLAS_PX}px ${font}`;
+  const probe = document.createElement('canvas').getContext('2d');
+  let adv = ATLAS_PX * 0.6;
+  if (probe) {
+    probe.font = spec;
+    // Fail-soft on a font string the canvas rejects: an unset `font` silently
+    // keeps 10px sans-serif, and measuring is how that gets caught rather than
+    // producing an atlas whose cells overlap.
+    const m = probe.measureText('M').width;
+    if (m > 0) adv = m;
+  }
+  const cellW = Math.max(2, Math.ceil(adv));
+  const cellH = Math.max(2, Math.ceil(ATLAS_PX * 1.35));
+  canvas.width = cellW * GLYPH_N;
+  canvas.height = cellH;
+  const c = canvas.getContext('2d');
   if (c) {
-    c.scale(dpr, dpr);
-    // Monospace advance is ~0.6em, so this is the size at which a character
-    // fills its column without spilling into the next one.
-    const px = Math.min(qh * 0.95, qw / 0.6);
-    c.font = `${px}px ${font}`;
+    c.font = spec;
     c.fillStyle = color;
     c.textBaseline = 'alphabetic';
-    const baseline = qh - Math.max(0.25, qh * 0.15); // leave a descender sliver
+    const baseline = Math.round(cellH * 0.78);
     for (let i = 0; i < GLYPH_N; i++) {
-      c.fillText(String.fromCharCode(GLYPH_FIRST + i), i * qw, baseline);
+      c.fillText(String.fromCharCode(GLYPH_FIRST + i), i * cellW, baseline);
     }
   }
-  // Plain FIFO eviction — entries are tiny and the working set is one or two
-  // scales per theme, so recency tracking would cost more than it saves.
+  // Plain FIFO eviction — one entry per token color per theme, so the working
+  // set is small and recency tracking would cost more than it saves.
   if (ATLAS_CACHE.size >= ATLAS_CACHE_MAX) {
     const oldest = ATLAS_CACHE.keys().next().value;
     if (oldest !== undefined) ATLAS_CACHE.delete(oldest);
   }
-  ATLAS_CACHE.set(key, cvs);
-  return cvs;
+  const atlas = { canvas, cellW, cellH };
+  ATLAS_CACHE.set(key, atlas);
+  return atlas;
 }
 
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
@@ -545,9 +565,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             const rows = Math.max(1, Math.min(Math.round(h / rowH), MAX_WRAP_ROWS));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
-            // Glyphs keep their natural aspect (monospace advance is ~0.6em)
-            // rather than filling a row that may be taller than one text line.
-            const cellH = Math.max(2, Math.min(step, charW / 0.6 * 1.3));
+            // Fill the row. Height comes from the row, width from the column,
+            // and the blit squashes each axis independently — width does not
+            // constrain height.
+            const cellH = Math.max(1.5, step * 0.9);
+            ctx.imageSmoothingEnabled = true;
             for (let r = 0; r < rows; r++) {
               const from = startChar + r * perRow;
               if (from >= text.length) break;
@@ -561,20 +583,23 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
                 if (code < GLYPH_FIRST || code > GLYPH_LAST) {
                   // Outside the atlas (accents, CJK, symbols) — a mark keeps
                   // the column occupied rather than punching a hole in the run.
-                  use(col);
+                  // Sets fill directly rather than going through use(), which
+                  // also rewrites globalAlpha and would undo the boost above.
+                  ctx.fillStyle = col ?? (baseFill as string);
                   ctx.fillRect(x, ry, Math.max(0.7, charW - 0.3), cellH);
                   continue;
                 }
-                use(null); // drawImage carries its own color; drop any fill override
-                const atlas = glyphAtlas(charW, cellH, dpr, col ?? (baseFill as string), glyphFont);
-                const cellW = atlas.width / GLYPH_N;
+                const atlas = glyphAtlas(col ?? (baseFill as string), glyphFont);
                 ctx.drawImage(
-                  atlas,
-                  (code - GLYPH_FIRST) * cellW, 0, cellW, atlas.height,
+                  atlas.canvas,
+                  (code - GLYPH_FIRST) * atlas.cellW, 0, atlas.cellW, atlas.cellH,
                   x, ry, charW, cellH,
                 );
               }
             }
+            // The out-of-atlas fallback writes fillStyle directly, so restore
+            // the caller's fill alongside its alpha.
+            ctx.fillStyle = baseFill;
             ctx.globalAlpha = baseAlpha;
             return;
           }
