@@ -541,6 +541,40 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
         // Word-run bars for one visual row — shared by prose lines and
         // code-block lines (which differ only in fill color/alpha).
+        // One VISUAL row's characters, laid out from column `xCol`. The single
+        // primitive for both per-character modes, shared by drawRuns and by the
+        // wrapped-paragraph loop further down — which previously drew solid
+        // rectangles and so never reached any of this.
+        const drawChars = (
+          text: string, from: number, to: number,
+          xCol: number, y: number, h: number, fallback: string,
+        ) => {
+          const glyphs = useGlyphs && h >= GLYPH_MIN_H;
+          const markW = Math.max(0.7, charW - Math.min(0.35, charW * 0.3));
+          const cellH = Math.max(1, h);
+          let col = xCol;
+          for (let c = from; c < to && col < COLS; c++, col++) {
+            const code = text.charCodeAt(c);
+            if (code === 32 || code === 9) continue;
+            const tc = colorAt(lineFrom + c) ?? fallback;
+            const x = left + col * charW;
+            if (glyphs && code >= GLYPH_FIRST && code <= GLYPH_LAST) {
+              const atlas = glyphAtlas(tc, glyphFont);
+              ctx.drawImage(
+                atlas.canvas,
+                (code - GLYPH_FIRST) * atlas.cellW, 0, atlas.cellW, atlas.cellH,
+                x, y, charW, cellH,
+              );
+            } else {
+              // Marks cover detail mode, rows too short to carry glyph density,
+              // and characters outside the atlas (accents, CJK, symbols) — the
+              // last of which hold their column rather than leaving a hole.
+              ctx.fillStyle = tc;
+              ctx.fillRect(x, y, markW, cellH);
+            }
+          }
+        };
+
         const drawRuns = (text: string, startChar: number, y: number, h: number) => {
           // 'detail': one mark per character. Worth doing only above 1px per
           // column — the gap keeps neighbours from fusing back into the run
@@ -563,105 +597,36 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             ctx.globalAlpha = col ? Math.min(1, baseAlpha * 2.2) : baseAlpha;
           };
 
-          // Glyph rows blit real character shapes; rows too short to hold any
-          // density fall through to marks, which is the same call VS Code makes
-          // when its minimap scale drops below renderCharacters' threshold.
-          if (useGlyphs && h >= GLYPH_MIN_H) {
-            // Same reasoning as colored runs: glyph ink is already thinner than
-            // a solid mark, so the caller's prose alpha would erase it.
-            ctx.globalAlpha = Math.min(1, baseAlpha * 2.2);
-            // A DOC line can occupy many VISUAL rows once it wraps, and the
-            // block height already accounts for that. Laying the whole line on
-            // one row would stretch each character to the full block height —
-            // at ~1.25px wide that is a vertical smear, and adjacent smears
-            // fuse into a solid bar. So the text is dealt across the rows the
-            // wrap actually produced, which is both what the editor shows and
-            // what makes the panel read as text.
-            const rowH = Math.max(1, lineH * k);
-            // Row count takes the LARGER of what the block height suggests and
-            // what the text actually needs at COLS columns. Height alone is not
-            // trustworthy: CodeMirror measures line heights only inside the
-            // rendered viewport, so an off-screen wrapped paragraph reports a
-            // one-row estimate — and dealing its 300 characters onto one row
-            // runs them far past the panel edge as a solid bar. Deriving from
-            // length bounds the horizontal extent no matter what the height says.
-            const rows = Math.max(1, Math.min(MAX_WRAP_ROWS, Math.max(
-              Math.round(h / rowH),
-              Math.ceil((text.length - startChar) / COLS),
-            )));
-            const step = h / rows;
-            const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
-            // Fill the row. Height comes from the row, width from the column,
-            // and the blit squashes each axis independently — width does not
-            // constrain height.
-            const cellH = Math.max(1.5, step * 0.9);
-            ctx.imageSmoothingEnabled = true;
-            for (let r = 0; r < rows; r++) {
-              const from = startChar + r * perRow;
-              if (from >= text.length) break;
-              const to = Math.min(text.length, from + perRow);
-              const ry = y + r * step;
-              for (let c = from; c < to; c++) {
-                const code = text.charCodeAt(c);
-                if (code === 32 || code === 9) continue;
-                const col = colorAt(lineFrom + c);
-                const x = left + (c - from) * charW;
-                if (code < GLYPH_FIRST || code > GLYPH_LAST) {
-                  // Outside the atlas (accents, CJK, symbols) — a mark keeps
-                  // the column occupied rather than punching a hole in the run.
-                  // Sets fill directly rather than going through use(), which
-                  // also rewrites globalAlpha and would undo the boost above.
-                  ctx.fillStyle = col ?? (baseFill as string);
-                  ctx.fillRect(x, ry, Math.max(0.7, charW - 0.3), cellH);
-                  continue;
-                }
-                const atlas = glyphAtlas(col ?? (baseFill as string), glyphFont);
-                ctx.drawImage(
-                  atlas.canvas,
-                  (code - GLYPH_FIRST) * atlas.cellW, 0, atlas.cellW, atlas.cellH,
-                  x, ry, charW, cellH,
-                );
-              }
-            }
-            // The out-of-atlas fallback writes fillStyle directly, so restore
-            // the caller's fill alongside its alpha.
-            ctx.fillStyle = baseFill;
-            ctx.globalAlpha = baseAlpha;
-            return;
-          }
+          // Both per-character modes share one path now. A DOC line can occupy
+          // many VISUAL rows once it wraps, so the text is dealt across them:
+          // laying a whole line on one row would stretch each character to the
+          // full block height, and at ~1.25px wide that is a vertical smear
+          // whose neighbours fuse into a bar.
+          //
+          // Row count takes the LARGER of what the block height suggests and
+          // what the text needs at COLS columns. Height alone is not
+          // trustworthy — CodeMirror measures line heights only inside the
+          // rendered viewport, so an off-screen wrapped paragraph reports a
+          // one-row estimate, and dealing its 300 characters onto one row runs
+          // them past the panel edge. Length bounds the extent regardless.
           if (perChar) {
-            const gap = Math.min(0.35, charW * 0.3);
-            const markW = Math.max(0.7, charW - gap);
-            // Wrapped across visual rows for the same reason as glyphs above:
-            // a mark stretched over a tall block is a bar, not a character.
+            ctx.globalAlpha = Math.min(1, baseAlpha * 2.2);
+            ctx.imageSmoothingEnabled = true;
             const rowH = Math.max(1, lineH * k);
-            // Row count takes the LARGER of what the block height suggests and
-            // what the text actually needs at COLS columns. Height alone is not
-            // trustworthy: CodeMirror measures line heights only inside the
-            // rendered viewport, so an off-screen wrapped paragraph reports a
-            // one-row estimate — and dealing its 300 characters onto one row
-            // runs them far past the panel edge as a solid bar. Deriving from
-            // length bounds the horizontal extent no matter what the height says.
             const rows = Math.max(1, Math.min(MAX_WRAP_ROWS, Math.max(
               Math.round(h / rowH),
               Math.ceil((text.length - startChar) / COLS),
             )));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
-            const markH = Math.max(1, Math.min(step, step * 0.8));
+            const cellH = Math.max(1, step * 0.9);
             for (let r = 0; r < rows; r++) {
               const from = startChar + r * perRow;
               if (from >= text.length) break;
-              const to = Math.min(text.length, from + perRow);
-              const ry = y + r * step;
-              for (let c = from; c < to; c++) {
-                const code = text.charCodeAt(c);
-                if (code === 32 || code === 9) continue;
-                use(colorAt(lineFrom + c));
-                ctx.fillRect(left + (c - from) * charW, ry, markW, markH);
-              }
+              drawChars(text, from, Math.min(text.length, from + perRow),
+                0, y + r * step, cellH, baseFill as string);
             }
-            use(null);
+            ctx.fillStyle = baseFill;
             ctx.globalAlpha = baseAlpha;
             return;
           }
@@ -996,6 +961,16 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             } else if (r === rows - 1) {
               const remaining = (text.length - indent) - firstRowCols - (rows - 2) * 110;
               wCols = Math.max(6, Math.min(110, remaining));
+            }
+            if (perChar) {
+              // Same row geometry, real characters instead of a solid bar.
+              // The column layout above already models the paragraph's true
+              // rendered shape, so the characters simply fill it.
+              const start = Math.max(indent, scanFrom);
+              const from = r === 0 ? start : start + firstRowCols + (r - 1) * 110;
+              drawChars(text, from, Math.min(text.length, from + wCols), xCols, y, h,
+                ctx.fillStyle as string);
+              continue;
             }
             ctx.fillRect(left + xCols * charW, y, wCols * charW, h);
           }
