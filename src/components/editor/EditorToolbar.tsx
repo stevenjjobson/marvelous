@@ -171,6 +171,23 @@ export function EditorToolbar({
   // the two can't drift apart.
   const clearMinimap = minimapEnabled && (isDiffMode || editorMode === 'edit' || editorMode === 'live');
 
+  // Shared between both toolbar branches: the minimap renders in the diff
+  // panes too, so the control that governs it has to be reachable there —
+  // otherwise the diff toolbar shifts left for a column it cannot toggle.
+  const minimapButton = (
+    <button
+      title="Minimap"
+      onClick={toggleMinimap}
+      className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer
+        ${minimapEnabled
+          ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
+          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+        }`}
+    >
+      <Map size={12} />
+    </button>
+  );
+
   return (
     <div
       className="absolute top-2 z-10 flex items-center gap-0.5 bg-[var(--color-bg-secondary)]/90 backdrop-blur-sm border border-[var(--color-border)] rounded-[var(--radius-md)] p-0.5"
@@ -195,6 +212,7 @@ export function EditorToolbar({
           >
             <GitBranch size={12} />
           </button>
+          {minimapButton}
           {preTransferSnapshot && (
             <>
               <div className="w-px h-3 bg-[var(--color-border)]" />
@@ -311,17 +329,7 @@ export function EditorToolbar({
           </div>
           <div className="w-px h-3 bg-[var(--color-border)]" />
           <FontMenu />
-          <button
-            title="Minimap"
-            onClick={toggleMinimap}
-            className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer
-              ${minimapEnabled
-                ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
-              }`}
-          >
-            <Map size={12} />
-          </button>
+          {minimapButton}
           <button
             title="Outline"
             onClick={() => setOutlineOpen(!outlineOpen)}
