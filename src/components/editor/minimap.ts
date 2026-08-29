@@ -602,12 +602,27 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // One traversal for the whole document, not one per line: the spans
         // come out sorted by position, so the line loop below consumes them
         // with a moving cursor instead of re-querying the tree 20k times.
+        // Advance the parse. This is deliberately OUTSIDE the colouring gate
+        // below: the frontier governs whether block widgets exist below the
+        // viewport AT ALL, because the live-preview field builds them from the
+        // syntax tree. Gating it on SYNTAX_MAX_LINES meant a long document
+        // never had its parse pushed, so nothing below the viewport was ever
+        // decorated, every block down there kept the height of its raw source,
+        // and the panel's picture of the document below the reader stayed
+        // wrong. Colour is a bonus; layout correctness is the reason to parse.
+        let parsed = syntaxTree(view.state);
+        try {
+          if (parsed.length < doc.length) {
+            forceParsing(view, doc.length, PARSE_BUDGET_MS);
+            parsed = syntaxTree(view.state);
+          }
+        } catch {
+          // Fail-soft — an unparseable doc simply keeps whatever it has.
+        }
+
         let spans: TokenSpan[] = [];
         if (doc.lines <= SYNTAX_MAX_LINES) {
           try {
-            const tree = syntaxTree(view.state);
-            if (tree.length < doc.length) forceParsing(view, doc.length, PARSE_BUDGET_MS);
-            const parsed = syntaxTree(view.state);
             if (this.spansTree === parsed) {
               spans = this.spansCache;
             } else {
@@ -618,24 +633,25 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               this.spansTree = parsed;
               this.spansCache = spans;
             }
-            // One frame-sized budget will not reach the end of a long
-            // document, and once the view goes idle nothing else triggers a
-            // repaint — so color would stop partway down and stay there. The
-            // continuation runs on IDLE rather than on the typing debounce, so
-            // the panel fills in progressively without ever competing with the
-            // editor for a frame. The strict comparison stops it when the
-            // parser can make no further progress.
-            if (parsed.length < doc.length && parsed.length > this.parsedTo) {
-              this.parsedTo = parsed.length;
-              window.clearTimeout(this.idleTimer);
-              this.idleTimer = whenIdle(() => {
-                this.invalidateBand(); // newly parsed region carries new colour
-                this.scheduleBars(false);
-              });
-            }
           } catch {
             // Fail-soft: an unparsed doc simply draws uncolored.
           }
+        }
+
+        // One frame-sized budget will not reach the end of a long document, and
+        // once the view goes idle nothing else triggers a repaint — so both the
+        // colour and the widgets below would stop partway down and stay there.
+        // Runs on IDLE rather than the typing debounce, so the document
+        // converges without ever competing with the editor for a frame. The
+        // strict comparison stops it when the parser can make no further
+        // progress. Outside the colour gate for the same reason as the parse.
+        if (parsed.length < doc.length && parsed.length > this.parsedTo) {
+          this.parsedTo = parsed.length;
+          window.clearTimeout(this.idleTimer);
+          this.idleTimer = whenIdle(() => {
+            this.invalidateBand(); // newly parsed region carries new colour
+            this.scheduleBars(false);
+          });
         }
         let spanCursor = 0;
         // Spans overlapping the line currently being drawn, refreshed by the
