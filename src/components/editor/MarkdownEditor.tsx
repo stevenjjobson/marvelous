@@ -7,7 +7,7 @@ import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type E
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { search } from '@codemirror/search';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree, foldable, foldedRanges, foldEffect, unfoldEffect, codeFolding } from '@codemirror/language';
-import { layoutMinimap, MINIMAP_MODES, type MinimapMode } from './minimap';
+import { layoutMinimap, layoutFactsEffect, MINIMAP_MODES, type MinimapMode } from './minimap';
 import { tags as t } from '@lezer/highlight';
 import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, editorLanguageForPath, type EditorLanguage } from '../../stores/editorStore';
@@ -1673,18 +1673,16 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
 // StateField (NOT a ViewPlugin — CM6 throws "Block decorations may not be
 // specified via plugins" at render for cross-line block replacements).
 // Rebuilds on doc change AND selection change (block reveal-on-cursor).
-/** Forces a block-decoration rebuild without touching the document. Dispatched
- *  when a background render makes a widget's height newly knowable — an empty
- *  transaction would not do, since the field ignores anything that changes
- *  neither the doc nor the selection. */
-const refreshBlocksEffect = StateEffect.define<null>();
+// Block-decoration rebuilds ride layoutFactsEffect (defined in minimap.ts for
+// import direction) — the same signal the minimap's own layout model listens
+// for, so one background render updates both surfaces in one transaction.
 
 const liveBlockField = StateField.define<DecorationSet>({
   create(state) { return buildBlockDecorations(state); },
   update(deco, tr) {
     if (blockEditActive) return deco; // an in-place cell/node edit is open — don't rebuild/destroy it
     if (tr.docChanged || tr.selection) return buildBlockDecorations(tr.state);
-    if (tr.effects.some((e) => e.is(refreshBlocksEffect))) return buildBlockDecorations(tr.state);
+    if (tr.effects.some((e) => e.is(layoutFactsEffect))) return buildBlockDecorations(tr.state);
     // The PARSE FRONTIER moved. buildBlockDecorations reads the syntax tree,
     // and CodeMirror parses lazily and asynchronously — in transactions that
     // change neither the doc nor the selection. Without this, a block sitting
@@ -1734,6 +1732,49 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
     this.timer = window.setTimeout(() => this.run(), PREWARM_IDLE_MS);
   }
 
+  /** Decode images ahead of the viewport so their display heights are facts.
+   *  Height is the natural size scaled to the content width (the same
+   *  max-width:100% rule the rendered img obeys) — a measurement of the real
+   *  asset, not a guess. Local paths go through the same read_image_data_url
+   *  command and cache the widget uses, so this warms that path too. */
+  prewarmImages(): boolean {
+    let remaining = false;
+    const contentW = Math.max(120, this.view.contentDOM.clientWidth - 32);
+    const record = (url: string, img: HTMLImageElement) => {
+      const w = img.naturalWidth || 1;
+      const h = img.naturalHeight || 0;
+      recordWidgetHeight(`img|${url}`, w > contentW ? h * (contentW / w) : h);
+      this.settled();
+    };
+    let started = 0;
+    for (const line of this.view.state.doc.iterLines()) {
+      const m = /!\[[^\]]*\]\(([^)]+)\)/.exec(line);
+      if (!m) continue;
+      const url = m[1];
+      const key = `imgwarm|${url}`;
+      if (this.requested.has(key) || knownWidgetHeight(`img|${url}`) !== null) continue;
+      if (started >= PREWARM_PER_PASS) { remaining = true; break; }
+      this.requested.add(key);
+      started++;
+      const img = new Image();
+      img.onload = () => record(url, img);
+      if (/^(https?:|data:)/i.test(url)) {
+        img.src = url;
+      } else {
+        const base = useEditorStore.getState().activeTabPath ?? '';
+        const cacheKey = `${base}|${url}`;
+        const cached = imageDataUrlCache.get(cacheKey);
+        if (cached) img.src = cached;
+        else {
+          invoke<string>('read_image_data_url', { baseFile: base, src: url })
+            .then((dataUrl) => { imageDataUrlCache.set(cacheKey, dataUrl); img.src = dataUrl; })
+            .catch(() => {}); // unreadable image stays a placeholder
+        }
+      }
+    }
+    return remaining;
+  }
+
   /** Every fenced mermaid block in the document, in order. */
   collect(): string[] {
     const blocks: string[] = [];
@@ -1765,22 +1806,27 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
   settled() {
     window.clearTimeout(this.settleTimer);
     this.settleTimer = window.setTimeout(
-      () => this.view.dispatch({ effects: refreshBlocksEffect.of(null) }),
+      () => this.view.dispatch({ effects: layoutFactsEffect.of(null) }),
       120,
     );
   }
 
   run() {
+    const moreImages = this.prewarmImages();
     const bucket = pickMermaidTheme(useAppStore.getState().theme);
     const pending = this.collect()
       .filter((code) => !this.requested.has(mermaidCacheKey(bucket, code)));
-    if (!pending.length) return;
+    // No early return on empty: leftover IMAGE work must still reschedule.
+    if (!pending.length) {
+      if (moreImages) this.schedule();
+      return;
+    }
     for (const code of pending.slice(0, PREWARM_PER_PASS)) {
       this.requested.add(mermaidCacheKey(bucket, code));
     }
     prewarmMermaid(bucket, pending, PREWARM_PER_PASS, () => this.settled());
-    // More diagrams than one pass takes — continue on the next idle slice.
-    if (pending.length > PREWARM_PER_PASS) this.schedule();
+    // More work than one pass takes — continue on the next idle slice.
+    if (moreImages || pending.length > PREWARM_PER_PASS) this.schedule();
   }
 });
 
@@ -1816,12 +1862,13 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
 // Cached PER MODE rather than rebuilt: each mode bakes its panel width and
 // draw strategy in at construction, and CM extension identity has to stay
 // stable across re-renders or every repaint tears the plugin down.
-const minimapExtensions = new Map<MinimapMode, Extension>();
-function minimapFor(mode: Exclude<MinimapMode, 'off'>): Extension {
-  let ext = minimapExtensions.get(mode);
+const minimapExtensions = new Map<string, Extension>();
+function minimapFor(mode: Exclude<MinimapMode, 'off'>, livePreview: boolean): Extension {
+  const key = `${mode}|${livePreview ? 'lp' : 'raw'}`;
+  let ext = minimapExtensions.get(key);
   if (!ext) {
-    ext = layoutMinimap({ mode });
-    minimapExtensions.set(mode, ext);
+    ext = layoutMinimap({ mode, livePreview });
+    minimapExtensions.set(key, ext);
   }
   return ext;
 }
@@ -1980,7 +2027,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       // layers are stripped at the tab boundary (the dominant distortion was
       // hidden-but-present masked lines); residual wrap drift on long prose
       // lines is proportional and minor.
-      ...(minimap === 'off' ? [] : [minimapFor(minimap)]),
+      ...(minimap === 'off' ? [] : [minimapFor(minimap, livePreview)]),
     ],
     [readOnly, livePreview, language, codeLang, activeTabPath, minimap],
   );

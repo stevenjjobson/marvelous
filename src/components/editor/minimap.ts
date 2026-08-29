@@ -1,6 +1,10 @@
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
 import { syntaxTree, forceParsing } from '@codemirror/language';
+import { StateEffect } from '@codemirror/state';
+import { knownMermaidHeight, pickMermaidTheme } from '../../lib/mermaid-render';
+import { knownWidgetHeight } from '../../lib/widget-heights';
+import { useAppStore } from '../../stores/appStore';
 import { highlightTree, tagHighlighter, tags as t } from '@lezer/highlight';
 import type { Extension } from '@codemirror/state';
 import { diffLinesField } from './diffField';
@@ -11,28 +15,33 @@ import { diffLinesField } from './diffField';
  * coordinate systems that disagree whenever lines wrap, ranges are hidden,
  * or widgets add height (measured: permanently offset on real files).
  *
- * Single coordinate system: CodeMirror's own layout. Every y-position comes
- * from `view.lineBlockAt(...).top` and the scale from CodeMirror's own layout
- * — the same numbers the editor scrolls by — so canvas rows, the viewport
- * overlay, and click/drag targets CANNOT drift from the text.
+ * OWN LAYOUT MODEL (see buildLayout). CodeMirror will not measure DOM it does
+ * not render, and it renders only near the viewport — so every height it
+ * reports for off-screen content is an estimate that silently becomes a
+ * measurement when scrolling arrives. Drawing from those numbers meant the
+ * panel's picture below the reader was always provisional. The panel now
+ * computes layout for itself from things true everywhere: monospace wrap
+ * arithmetic for text, and rendered FACTS for objects (prewarmed diagram SVGs,
+ * decoded images, measured tables), with labeled placeholders that converge as
+ * background renders land and dispatch layoutFactsEffect.
+ *
+ * CodeMirror is reconciled with at LINE granularity only: the overlay and
+ * click/drag map panel-y <-> line number <-> editor scroll position. The two
+ * layout models may disagree about pixel heights; no interaction can land on
+ * the wrong line.
  *
  * FIXED DENSITY, SCROLLING PANEL. The scale comes from the mode's target
- * pixels-per-line (MODE_ROW_PX), not from the document's length, and the panel
- * shows a window onto the document rather than all of it. Always-fit was the
- * earlier rule and it capped fidelity absolutely: a long file compressed until
- * a line was a fraction of a pixel, which no amount of per-character drawing
- * survives. A document that already fits still expands to fill the panel.
- *
- * `originY()` is the panel's scroll offset, DERIVED from the editor's scroll
- * position rather than held independently — the two cannot disagree. Every
- * doc-to-panel conversion subtracts it, and the inverse (click, drag) adds it
- * back, so there is still exactly one coordinate system.
+ * pixels-per-line (MODE_ROW_PX), not from the document's length; the panel
+ * shows a window onto the document, and a document that already fits still
+ * expands to fill the panel.
  *
  * Draw paths are split for cost: the bar canvas repaints on doc/geometry
- * changes (debounced while typing), on scroll (the visible window moved), and
- * on theme switches (data-theme observer — colors resolve at draw). Scroll
- * repaints stay cheap because off-panel rows are culled before any canvas work
- * and token spans are cached against the syntax tree that produced them.
+ * changes (debounced while typing), on scroll (the visible window moved), on
+ * layout facts landing, and on theme switches (data-theme observer — colors
+ * resolve at draw). Scroll repaints stay cheap because the render lives in an
+ * offscreen band the visible panel is blitted from, off-band rows are culled
+ * before any canvas work, and token spans are cached against the syntax tree
+ * that produced them.
  */
 
 /** Fidelity modes the toolbar's Map button cycles through, in cycle order.
@@ -76,6 +85,13 @@ export function minimapClearancePx(mode: MinimapMode): number {
   return mode === 'off' ? 8 : MODE_WIDTH[mode] + 12;
 }
 const GUTTER_W = 4;
+
+/** Dispatched when a background render makes a layout FACT newly knowable — a
+ *  prewarmed diagram, a decoded image, a measured table. Lives here (not in
+ *  MarkdownEditor) purely for import direction: the editor already imports the
+ *  minimap, and both the live-preview block field and this panel's own layout
+ *  react to it. */
+export const layoutFactsEffect = StateEffect.define<null>();
 
 // ── Syntax coloring ──
 // Emits short KEYS rather than CSS classes, so the draw can resolve each to a
@@ -126,6 +142,22 @@ function whenIdle(fn: () => void): number {
 const SYNTAX_MAX_LINES = 5000;
 
 interface TokenSpan { from: number; to: number; color: string }
+
+/** The panel's own layout: panel-space y of each line start (1-based; the
+ *  lines+1 slot is the document's total height), plus the effective row pitch
+ *  after any short-document fit expansion. */
+interface DocLayout { top: Float64Array; totalH: number; rowPx: number }
+
+const NL = String.fromCharCode(10);
+
+// Line-classification patterns shared by the layout model, the band prescan
+// and the semantic draw — one definition so the three passes cannot drift on
+// what counts as a fence, a table row, an image line or a heading.
+const FENCE_RE = /^\s*(```|~~~)/;
+const MERMAID_RE = /^\s*(```|~~~)\s*mermaid/i;
+const TABLE_RE = /^\s*\|/;
+const IMG_RE = /!\[[^\]]*\]\(([^)]+)\)/;
+const HEAD_RE = /^#{1,6}\s/;
 
 // ── Glyph atlas ('glyph' mode) ──
 // At ~1.25px per column a glyph is NOT a readable letter, and pretending
@@ -260,12 +292,17 @@ export interface MinimapSpec {
   /** Fidelity mode. Fixes the panel width and the text-drawing strategy for
    *  the life of this extension — callers construct one per mode. */
   mode?: Exclude<MinimapMode, 'off'>;
+  /** Whether the host editor renders live-preview widgets (tables, diagrams,
+   *  images as objects). Decides whether the panel's own layout model sizes
+   *  those blocks as rendered objects or as raw source lines. */
+  livePreview?: boolean;
 }
 
 export function layoutMinimap(spec: MinimapSpec = {}): Extension {
   const changed = spec.changed ?? new Set<number>();
   const colorVar = spec.colorVar ?? '--color-accent';
   const mode = spec.mode ?? 'silhouette';
+  const livePreview = spec.livePreview ?? false;
   const panelWidth = MODE_WIDTH[mode];
   // At >=1px per column a character is its own visible mark; below that the
   // rasterizer merges neighbours regardless, so runs are the honest primitive.
@@ -312,6 +349,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
        *  sound cache key; a theme change clears it (colors are baked in). */
       spansTree: unknown = null;
       spansCache: TokenSpan[] = [];
+      /** The panel's OWN layout model — see buildLayout. */
+      layoutCache: DocLayout | null = null;
+      layoutDirty = true;
+      layoutEpoch = 0;
       /** Offscreen band: the rendered strip the visible panel is cut from. */
       band: HTMLCanvasElement | null = null;
       bandTop = 0;
@@ -366,6 +407,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
        *  which part of it is on screen — that is the whole saving. */
       invalidateBand() {
         this.bandEpoch++;
+        this.layoutDirty = true;
       }
 
       update(u: ViewUpdate) {
@@ -385,6 +427,12 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const dl = this.diffLinesDelta(u);
           if (dl === 'first') { this.invalidateBand(); this.scheduleBars(false); } // compare-open bands, no lag
           else if (dl === 'later') { this.invalidateBand(); this.scheduleBars(true); } // per-keystroke redispatch — debounce
+          else if (u.transactions.some((tr) => tr.effects.some((e) => e.is(layoutFactsEffect)))) {
+            // A background render (diagram, image, table) turned a placeholder
+            // into a fact — fold it into the layout without waiting for input.
+            this.invalidateBand();
+            this.scheduleBars(false);
+          }
           else if (this.searchStateChanged(u)) { this.invalidateBand(); this.scheduleBars(false); }
           else if (u.viewportChanged) this.scheduleOverlay();
         }
@@ -426,31 +474,188 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         }
       }
 
-      /** Content CSS px -> panel CSS px. Always-fit: whole doc on the panel. */
-      /** Panel pixels per editor pixel. Fixed by the mode's target density,
-       *  except when the whole document already fits — a short file still
-       *  expands to fill the panel rather than huddling at the top. */
-      k(): number {
-        const H = this.panel.clientHeight;
-        const content = Math.max(this.view.contentHeight, 1);
-        const dense = Math.min(MODE_ROW_PX[mode] / Math.max(this.view.defaultLineHeight, 1), MAX_SCALE);
-        if (content * dense <= H) return Math.min(H / content, MAX_SCALE);
-        return dense;
+      /** Build the panel's own layout: a panel-space y for every line start.
+       *
+       *  This exists because CodeMirror will not measure DOM it does not
+       *  render, and it renders only near the viewport — so every height it
+       *  reports for off-screen content is an estimate, and a panel drawn from
+       *  those estimates visibly re-renders whenever scrolling turns one into a
+       *  measurement. The panel therefore computes layout for itself, from
+       *  things that are true everywhere:
+       *
+       *  - TEXT needs no rendering at all. The editor font is monospace, so a
+       *    wrapped line's visual rows are arithmetic: ceil(chars / columns)
+       *    against the editor's real character width and content width.
+       *  - OBJECTS use rendered facts: a prewarmed diagram's SVG height, a
+       *    decoded image's scaled height, a measured table. Until a fact
+       *    exists, a labeled placeholder stands in, and layoutFactsEffect
+       *    rebuilds this model the moment the background render lands — the
+       *    panel CONVERGES on truth instead of waiting for the reader.
+       *
+       *  CodeMirror is reconciled with only at LINE granularity — the overlay
+       *  and click/drag map panel-y <-> line number <-> editor scroll — so the
+       *  two layout models can disagree about pixel heights without any
+       *  interaction landing on the wrong line. */
+      buildLayout(): DocLayout {
+        const view = this.view;
+        const doc = view.state.doc;
+        const H = Math.max(this.panel.clientHeight, 1);
+        const baseRow = MODE_ROW_PX[mode];
+        const lineHpx = Math.max(view.defaultLineHeight, 1);
+        const pxScale = baseRow / lineHpx; // measured editor px -> panel px
+        const charW = Math.max(view.defaultCharacterWidth, 1);
+        const contentW = Math.max(80, view.contentDOM.clientWidth - minimapClearancePx(mode) - 16);
+        const wrapCols = Math.max(20, Math.floor(contentW / charW));
+        const bucket = pickMermaidTheme(useAppStore.getState().theme);
+
+        // Per-line heights in panel px, then prefix-summed into tops.
+        const hRow = new Float64Array(doc.lines + 2);
+        if (doc.lines > MAX_LINES) {
+          // Beyond the draw cap the panel is blank anyway — a uniform model
+          // keeps the overlay and click mapping functional at near-zero cost.
+          hRow.fill(baseRow, 1, doc.lines + 1);
+        } else {
+          let inFence = false;
+          let mermaidFence = false;
+          let fenceStart = 0;
+          const fenceBuf: string[] = [];
+          let inFM = false;
+          let tableStart = 0;
+          const tableBuf: string[] = [];
+          const closeTable = () => {
+            if (!tableBuf.length) return;
+            const n = tableBuf.length;
+            let px = n * baseRow; // raw source: one row per line
+            if (livePreview) {
+              const known = knownWidgetHeight(`table|${tableBuf.join(NL)}`);
+              // A rendered table is modestly taller than its source until the
+              // real height is measured on first sight.
+              px = known ? known * pxScale : n * baseRow * 1.3;
+            }
+            const per = px / n;
+            for (let l = 0; l < n; l++) hRow[tableStart + l] = per;
+            tableBuf.length = 0;
+          };
+          let i = 0;
+          for (const text of doc.iterLines()) {
+            i++;
+            const isDelim = FENCE_RE.test(text);
+            if (isDelim || inFence) {
+              closeTable();
+              if (isDelim && !inFence) {
+                inFence = true;
+                mermaidFence = MERMAID_RE.test(text);
+                fenceStart = i;
+                fenceBuf.length = 0;
+                hRow[i] = mermaidFence && livePreview ? 0 : baseRow; // mermaid filled at close
+                continue;
+              }
+              if (isDelim && inFence) {
+                inFence = false;
+                if (mermaidFence && livePreview) {
+                  const known = knownMermaidHeight(bucket, fenceBuf.join(NL));
+                  // Placeholder until the prewarm supplies the fact; the
+                  // effect-driven rebuild swaps it for truth.
+                  hRow[fenceStart] = known ? known * pxScale : baseRow * 8;
+                  hRow[i] = 0;
+                } else {
+                  hRow[i] = baseRow;
+                }
+                mermaidFence = false;
+                continue;
+              }
+              // Interior fence line.
+              if (mermaidFence && livePreview) { fenceBuf.push(text); hRow[i] = 0; }
+              else hRow[i] = baseRow; // code does not wrap
+              continue;
+            }
+            if (i === 1 && text.trim() === '---') { inFM = true; hRow[i] = baseRow; continue; }
+            if (inFM) { if (text.trim() === '---') inFM = false; hRow[i] = baseRow; continue; }
+            if (TABLE_RE.test(text)) {
+              if (!tableBuf.length) tableStart = i;
+              tableBuf.push(text);
+              continue;
+            }
+            closeTable();
+            const imgM = IMG_RE.exec(text);
+            if (imgM && livePreview) {
+              const known = knownWidgetHeight(`img|${imgM[1]}`);
+              hRow[i] = (known ? known * pxScale : baseRow * 6) + baseRow;
+              continue;
+            }
+            const rows = Math.max(1, Math.ceil(text.length / wrapCols));
+            const headingScale = livePreview && HEAD_RE.test(text) ? 1.5 : 1;
+            hRow[i] = rows * baseRow * headingScale;
+          }
+          closeTable();
+        }
+
+        const top = new Float64Array(doc.lines + 2);
+        let y = 0;
+        for (let l = 1; l <= doc.lines + 1; l++) { top[l] = y; y += hRow[l]; }
+        let totalH = y;
+        let rowPx = baseRow;
+        // A short document still expands to fill the panel, capped so tiny
+        // files do not blow up past a quarter of real size.
+        if (totalH > 0 && totalH < H) {
+          const scale = Math.min(H / totalH, (MAX_SCALE * lineHpx) / baseRow);
+          if (scale > 1) {
+            for (let l = 1; l <= doc.lines + 1; l++) top[l] *= scale;
+            totalH *= scale;
+            rowPx *= scale;
+          }
+        }
+        return { top, totalH, rowPx };
       }
 
-      /** The panel's own scroll offset, in panel pixels. Derived from the
-       *  editor's scroll position rather than held independently, so the two
-       *  can never disagree: at the top of the file the panel shows the top,
-       *  at the bottom it shows the bottom, and the viewport box travels
-       *  within the panel in between. Zero whenever the document fits. */
-      originY(): number {
-        const H = this.panel.clientHeight;
-        const total = this.view.contentHeight * this.k();
-        if (total <= H) return 0;
-        const { scrollTop, scrollHeight, clientHeight } = this.view.scrollDOM;
-        const max = scrollHeight - clientHeight;
-        const frac = max > 0 ? Math.min(1, Math.max(0, scrollTop / max)) : 0;
-        return frac * (total - H);
+      layout(): DocLayout {
+        if (!this.layoutCache || this.layoutDirty) {
+          this.layoutCache = this.buildLayout();
+          this.layoutDirty = false;
+          this.layoutEpoch++;
+        }
+        return this.layoutCache;
+      }
+
+      /** Panel window + overlay, from the layout model. Reconciles with the
+       *  editor at line granularity: the top/bottom VISIBLE lines come from
+       *  CodeMirror (the one thing it always knows), their panel positions
+       *  from our layout, and the window is placed so the overlay sits at the
+       *  scroll fraction — top of doc at the top, bottom at the bottom, always
+       *  fully on-panel in between. */
+      viewWindow(): { origin: number; overlayTop: number; overlayH: number } {
+        const lay = this.layout();
+        const H = Math.max(this.panel.clientHeight, 1);
+        const { scrollDOM } = this.view;
+        const doc = this.view.state.doc;
+        let lTop = 1;
+        let lBot = doc.lines;
+        try {
+          const tb = this.view.lineBlockAtHeight(scrollDOM.scrollTop);
+          const bb = this.view.lineBlockAtHeight(scrollDOM.scrollTop + scrollDOM.clientHeight);
+          lTop = doc.lineAt(Math.min(tb.from, doc.length)).number;
+          lBot = Math.min(doc.lines, doc.lineAt(Math.min(bb.from, doc.length)).number);
+        } catch { /* fail-soft: whole-doc overlay */ }
+        const oTop = lay.top[lTop] ?? 0;
+        const oH = Math.max(8, (lay.top[lBot + 1] ?? lay.totalH) - oTop);
+        if (lay.totalH <= H) return { origin: 0, overlayTop: oTop, overlayH: oH };
+        const max = scrollDOM.scrollHeight - scrollDOM.clientHeight;
+        const frac = max > 0 ? Math.min(1, Math.max(0, scrollDOM.scrollTop / max)) : 0;
+        const origin = Math.max(0, Math.min(oTop - frac * (H - oH), lay.totalH - H));
+        return { origin, overlayTop: oTop - origin, overlayH: oH };
+      }
+
+      /** The line whose panel span contains y. */
+      lineAtPanelY(lay: DocLayout, y: number): number {
+        const lines = this.view.state.doc.lines;
+        let lo = 1;
+        let hi = lines;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if ((lay.top[mid] ?? 0) <= y) lo = mid;
+          else hi = mid - 1;
+        }
+        return lo;
       }
 
       // Scrolling now changes WHICH slice of the document the panel shows, so
@@ -492,10 +697,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       }
 
       positionOverlay() {
-        const k = this.k();
-        const { scrollTop, clientHeight } = this.view.scrollDOM;
-        this.overlay.style.top = `${scrollTop * k - this.originY()}px`;
-        this.overlay.style.height = `${Math.max(8, clientHeight * k)}px`;
+        const win = this.viewWindow();
+        this.overlay.style.top = `${win.overlayTop}px`;
+        this.overlay.style.height = `${win.overlayH}px`;
       }
 
       /** Paint the visible window. The expensive render goes into an offscreen
@@ -519,15 +723,15 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, W, H);
 
-        const k = this.k();
-        const origin = this.originY();
-        const totalH = this.view.contentHeight * k;
+        const lay = this.layout();
+        const origin = this.viewWindow().origin;
+        const totalH = Math.max(lay.totalH, H);
         const bandH = Math.max(H, Math.min(totalH, H * BAND_PANELS));
         // Band is capped by the browser's canvas height limit as well as by
         // BAND_PANELS — a tall document must never allocate an invalid canvas.
         const cap = Math.min(bandH, MAX_BAND_PX);
         const wantTop = Math.max(0, Math.min(origin - (cap - H) / 2, totalH - cap));
-        const sig = `${W}|${cap}|${dpr}|${k}|${this.bandEpoch}`;
+        const sig = `${W}|${cap}|${dpr}|${this.layoutEpoch}|${this.bandEpoch}`;
 
         const stale = this.bandSig !== sig ||
           origin < this.bandTop || origin + H > this.bandTop + cap;
@@ -558,7 +762,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       renderBand(ctx: CanvasRenderingContext2D, H: number, origin: number) {
         const { view } = this;
         const W = panelWidth;
-        const k = this.k();
+        const lay = this.layout();
+        const rowPx = lay.rowPx;
         const doc = view.state.doc;
         if (doc.lines > MAX_LINES) return;
 
@@ -677,9 +882,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const changedLines = view.state.field(diffLinesField, false)?.lines ?? changed;
         for (const ln of changedLines) {
           if (ln < 1 || ln > doc.lines) continue;
-          const block = view.lineBlockAt(doc.line(ln).from);
-          const y = block.top * k - origin;
-          const h = Math.max(2, block.height * k);
+          const y = (lay.top[ln] ?? 0) - origin;
+          const h = Math.max(2, (lay.top[ln + 1] ?? lay.totalH) - (lay.top[ln] ?? 0));
           ctx.globalAlpha = 0.16;
           ctx.fillStyle = changeColor;
           ctx.fillRect(GUTTER_W, y, W - GUTTER_W, h);
@@ -706,9 +910,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
                 if (searchTicks.length >= MAX_SEARCH_MATCHES || ++guard > 10000) break;
                 const { from, to } = step.value;
                 if (from === to) continue; // zero-length regexp match (a*) — no tick
-                const block = view.lineBlockAt(from);
-                const y = block.top * k - origin;
-                const h = Math.max(2, block.height * k);
+                const ln = doc.lineAt(from).number;
+                const y = (lay.top[ln] ?? 0) - origin;
+                const h = Math.max(2, (lay.top[ln + 1] ?? lay.totalH) - (lay.top[ln] ?? 0));
                 searchTicks.push({ y, h });
                 if (from === sel.from && to === sel.to) {
                   ctx.globalAlpha = 0.18;
@@ -735,7 +939,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // Blank lines stay gaps — that is what keeps paragraph boundaries
         // visible. Faded while search matches show.
         const dim = searchTicks.length > 0 ? 0.35 : 1;
-        const lineH = Math.max(view.defaultLineHeight, 1);
+
 
         // Grouped rendered objects: consecutive fence/table source lines
         // draw as ONE object spanning their combined layout height — which
@@ -861,7 +1065,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // drawChars clips every row at COLS itself.)
           if (perChar) {
             ctx.imageSmoothingEnabled = true;
-            const rowH = Math.max(1, lineH * k);
+            const rowH = Math.max(1, rowPx);
             const rows = Math.max(1, Math.min(
               MAX_WRAP_ROWS,
               Math.max(1, Math.round(h / rowH)),
@@ -1007,11 +1211,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // fence would be misread as plain code.
         let carriedFenceMermaid = false;
         {
-          const topDocY = Math.max(0, origin / k);
-          if (topDocY > 0) {
-            const b = view.lineBlockAtHeight(topDocY);
-            startLine = doc.lineAt(b.from).number;
-          }
+          if (origin > 0) startLine = this.lineAtPanelY(lay, origin);
           if (startLine > 1) {
             let n = 1;
             for (const t of doc.iterLines(1, startLine)) {
@@ -1043,9 +1243,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const wasInFence = inFence;
           if (isFenceDelim) inFence = !inFence;
           const fenced = wasInFence || isFenceDelim;
-          const block = view.lineBlockAt(line.from);
-          const yTop = block.top * k - origin;
-          const yBot = (block.top + block.height) * k - origin;
+          const yTop = (lay.top[i] ?? 0) - origin;
+          const yBot = (lay.top[i + 1] ?? lay.totalH) - origin;
           // Past the band: flush any open object so it still draws, then stop.
           if (yTop > H) {
             flushFence();
@@ -1053,7 +1252,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             flushMath();
             break;
           }
-          const blockH = Math.max(1, block.height * k - (perChar ? 0.15 : 0.4));
+          const blockH = Math.max(1, (yBot - yTop) - (perChar ? 0.15 : 0.4));
 
           if (fenced) {
             flushTable();
@@ -1237,7 +1436,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // and the clamp degrades those blocks to a short silhouette
           // instead of a tall false one.
           const rows = Math.min(
-            Math.max(1, Math.round(block.height / lineH)),
+            Math.max(1, Math.round(blockH / Math.max(rowPx, 1))),
             Math.ceil(text.length / 110) + 1,
           );
 
@@ -1304,22 +1503,29 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       }
 
       scrollToPanelY(y: number, grabOffset: number) {
-        const k = this.k();
+        // Panel y -> line via our layout, line -> editor scroll via CodeMirror.
+        // The reconciliation happens HERE, at line granularity, which is what
+        // lets the two layout models disagree about heights without a click
+        // ever landing on the wrong line.
+        const lay = this.layout();
         const { scrollDOM } = this.view;
-        const target = (y - grabOffset + this.originY()) / k;
-        scrollDOM.scrollTop = Math.max(
-          0,
-          Math.min(target, scrollDOM.scrollHeight - scrollDOM.clientHeight),
-        );
+        const doc = this.view.state.doc;
+        const targetY = Math.max(0, Math.min(y - grabOffset + this.viewWindow().origin, lay.totalH - 1));
+        const line = this.lineAtPanelY(lay, targetY);
+        try {
+          const block = this.view.lineBlockAt(doc.line(line).from);
+          scrollDOM.scrollTop = Math.max(
+            0,
+            Math.min(block.top, scrollDOM.scrollHeight - scrollDOM.clientHeight),
+          );
+        } catch { /* fail-soft — never break scrolling */ }
       }
 
       onMouseDown = (e: MouseEvent) => {
         if (e.button !== 0) return;
         e.preventDefault();
         const y = this.panelY(e);
-        const k = this.k();
-        const overlayTop = this.view.scrollDOM.scrollTop * k - this.originY();
-        const overlayH = Math.max(8, this.view.scrollDOM.clientHeight * k);
+        const { overlayTop, overlayH } = this.viewWindow();
         const onOverlay = y >= overlayTop && y <= overlayTop + overlayH;
         // Grab the overlay where clicked; a click outside jumps first
         // (centering the viewport there), then drags from center.
