@@ -1673,11 +1673,31 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
 // StateField (NOT a ViewPlugin — CM6 throws "Block decorations may not be
 // specified via plugins" at render for cross-line block replacements).
 // Rebuilds on doc change AND selection change (block reveal-on-cursor).
+/** Forces a block-decoration rebuild without touching the document. Dispatched
+ *  when a background render makes a widget's height newly knowable — an empty
+ *  transaction would not do, since the field ignores anything that changes
+ *  neither the doc nor the selection. */
+const refreshBlocksEffect = StateEffect.define<null>();
+
 const liveBlockField = StateField.define<DecorationSet>({
   create(state) { return buildBlockDecorations(state); },
   update(deco, tr) {
     if (blockEditActive) return deco; // an in-place cell/node edit is open — don't rebuild/destroy it
     if (tr.docChanged || tr.selection) return buildBlockDecorations(tr.state);
+    if (tr.effects.some((e) => e.is(refreshBlocksEffect))) return buildBlockDecorations(tr.state);
+    // The PARSE FRONTIER moved. buildBlockDecorations reads the syntax tree,
+    // and CodeMirror parses lazily and asynchronously — in transactions that
+    // change neither the doc nor the selection. Without this, a block sitting
+    // past the frontier when the field last ran never gets its widget at all:
+    // its height stays that of its raw source lines (a mermaid fence measured
+    // as ten lines rather than a rendered diagram), every block below it sits
+    // at the wrong offset, and nothing corrects it however long the file is
+    // open — the field simply never runs again until an edit or a click.
+    // Rebuilding as the frontier advances is what lets the document converge on
+    // its true layout on its own.
+    const before = syntaxTree(tr.startState);
+    const after = syntaxTree(tr.state);
+    if (after.length > before.length) return buildBlockDecorations(tr.state);
     return deco;
   },
   provide: (field) => EditorView.decorations.from(field),
@@ -1744,7 +1764,10 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
    *  completing renders costs one rebuild rather than one each. */
   settled() {
     window.clearTimeout(this.settleTimer);
-    this.settleTimer = window.setTimeout(() => this.view.dispatch({}), 120);
+    this.settleTimer = window.setTimeout(
+      () => this.view.dispatch({ effects: refreshBlocksEffect.of(null) }),
+      120,
+    );
   }
 
   run() {
