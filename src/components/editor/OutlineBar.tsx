@@ -32,6 +32,7 @@ export function OutlineBar({ content }: { content: string }) {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const editorMode = useEditorStore((s) => s.editorMode);
+  const setOutlineOpen = useEditorStore((s) => s.setOutlineOpen);
   // ONLY this component selects editorTopLine (kept to integer-line granularity
   // by the tracker, so this re-renders on section crossings, not every pixel).
   const editorTopLine = useEditorStore((s) => s.editorTopLine);
@@ -113,6 +114,15 @@ export function OutlineBar({ content }: { content: string }) {
     <div className="w-[240px] shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg-secondary)] flex flex-col h-full">
       <div className="flex items-center px-2 py-1 text-[8px] uppercase tracking-wider text-[var(--color-text-muted)] font-semibold border-b border-[var(--color-border)]">
         <ListTree size={9} className="mr-1" /> Outline
+        {/* Same store flag the toolbar's Outline button toggles — closing from
+            the pane's own title is the shorter path back out of it. */}
+        <button
+          onClick={() => setOutlineOpen(false)}
+          title="Hide outline"
+          className="ml-auto shrink-0 p-0.5 -mr-0.5 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
+        >
+          <X size={10} />
+        </button>
       </div>
       <div className="flex items-center gap-1 px-2 py-1.5 border-b border-[var(--color-border)]">
         <Search size={10} className="shrink-0 text-[var(--color-text-muted)]" />
