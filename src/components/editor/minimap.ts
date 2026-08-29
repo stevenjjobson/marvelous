@@ -143,7 +143,7 @@ const GLYPH_LAST = 126;   // '~'
 const GLYPH_N = GLYPH_LAST - GLYPH_FIRST + 1;
 /** Below this row height the cell has too few device pixels to carry density,
  *  and glyph mode falls back to detail's per-character marks for that row. */
-const GLYPH_MIN_H = 3;
+const GLYPH_MIN_H = 2;
 /** Safety bound on how many visual rows one wrapped doc line is dealt across.
  *  A pathological single-line document (minified JSON, a giant table row)
  *  would otherwise turn one drawRuns call into thousands of blits. */
@@ -237,8 +237,8 @@ const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
 const MODE_ROW_PX: Record<MinimapMode, number> = {
   off: 0,
   silhouette: 2,
-  detail: 3,
-  glyph: 4,
+  detail: 2.5,
+  glyph: 3,
 };
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
@@ -753,6 +753,13 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           xCol: number, y: number, h: number, fallback: string,
         ) => {
           if (y > H || y + h < 0) return; // off-panel: the whole point of scrolling
+          // The boost lives HERE rather than in drawRuns, because the wrapped-
+          // paragraph loop calls this directly — and that is most of a
+          // document's prose. With it upstream, single-row lines got their
+          // colour and wrapped body text drew at the raw 0.3 prose alpha,
+          // washing every token colour out to grey.
+          const priorAlpha = ctx.globalAlpha;
+          ctx.globalAlpha = Math.min(1, priorAlpha * 2.2);
           const glyphs = useGlyphs && h >= GLYPH_MIN_H;
           const markW = Math.max(0.7, charW - Math.min(0.35, charW * 0.3));
           const cellH = Math.max(1, h);
@@ -777,6 +784,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               ctx.fillRect(x, y, markW, cellH);
             }
           }
+          ctx.globalAlpha = priorAlpha;
         };
 
         const drawRuns = (text: string, startChar: number, y: number, h: number) => {
@@ -815,7 +823,6 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // one-row estimate, and dealing its 300 characters onto one row runs
           // them past the panel edge. Length bounds the extent regardless.
           if (perChar) {
-            ctx.globalAlpha = Math.min(1, baseAlpha * 2.2);
             ctx.imageSmoothingEnabled = true;
             const rowH = Math.max(1, lineH * k);
             const rows = Math.max(1, Math.min(MAX_WRAP_ROWS, Math.max(
@@ -824,7 +831,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             )));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
-            const cellH = Math.max(1, step * 0.9);
+            const cellH = Math.max(1, step * 0.95);
             for (let r = 0; r < rows; r++) {
               const from = startChar + r * perRow;
               if (from >= text.length) break;
