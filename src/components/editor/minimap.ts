@@ -223,6 +223,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       rafBars = 0;
       rafOverlay = 0;
       typingTimer = 0;
+      /** How far the parser had reached at the last repaint, so an incomplete
+       *  parse can be nudged forward without spinning when it cannot advance. */
+      parsedTo = -1;
       themeObserver: MutationObserver;
       drag: { grabOffset: number } | null = null;
       view: EditorView;
@@ -256,7 +259,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       }
 
       update(u: ViewUpdate) {
-        if (u.docChanged) this.scheduleBars(true); // debounce while typing
+        if (u.docChanged) {
+          this.parsedTo = -1; // new content — the parse frontier is meaningless
+          this.scheduleBars(true); // debounce while typing
+        }
         else if (u.geometryChanged) this.scheduleBars(false);
         else {
           const dl = this.diffLinesDelta(u);
@@ -399,10 +405,20 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         if (doc.lines <= SYNTAX_MAX_LINES) {
           try {
             forceParsing(view, doc.length, PARSE_BUDGET_MS);
-            highlightTree(syntaxTree(view.state), TOKEN_KEYS, (from, to, cls) => {
+            const tree = syntaxTree(view.state);
+            highlightTree(tree, TOKEN_KEYS, (from, to, cls) => {
               const color = tokenColor[cls];
               if (color) spans.push({ from, to, color });
             });
+            // One budget rarely reaches the end of a long document, and once
+            // the view goes idle nothing else triggers a repaint — so color
+            // would simply stop partway down and stay there. Re-arm while the
+            // frontier is still advancing; the strict comparison is what stops
+            // this when the parser can make no further progress.
+            if (tree.length < doc.length && tree.length > this.parsedTo) {
+              this.parsedTo = tree.length;
+              this.scheduleBars(true);
+            }
           } catch {
             // Fail-soft: an unparsed doc simply draws uncolored.
           }
@@ -562,7 +578,17 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             // wrap actually produced, which is both what the editor shows and
             // what makes the panel read as text.
             const rowH = Math.max(1, lineH * k);
-            const rows = Math.max(1, Math.min(Math.round(h / rowH), MAX_WRAP_ROWS));
+            // Row count takes the LARGER of what the block height suggests and
+            // what the text actually needs at COLS columns. Height alone is not
+            // trustworthy: CodeMirror measures line heights only inside the
+            // rendered viewport, so an off-screen wrapped paragraph reports a
+            // one-row estimate — and dealing its 300 characters onto one row
+            // runs them far past the panel edge as a solid bar. Deriving from
+            // length bounds the horizontal extent no matter what the height says.
+            const rows = Math.max(1, Math.min(MAX_WRAP_ROWS, Math.max(
+              Math.round(h / rowH),
+              Math.ceil((text.length - startChar) / COLS),
+            )));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
             // Fill the row. Height comes from the row, width from the column,
@@ -609,7 +635,17 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             // Wrapped across visual rows for the same reason as glyphs above:
             // a mark stretched over a tall block is a bar, not a character.
             const rowH = Math.max(1, lineH * k);
-            const rows = Math.max(1, Math.min(Math.round(h / rowH), MAX_WRAP_ROWS));
+            // Row count takes the LARGER of what the block height suggests and
+            // what the text actually needs at COLS columns. Height alone is not
+            // trustworthy: CodeMirror measures line heights only inside the
+            // rendered viewport, so an off-screen wrapped paragraph reports a
+            // one-row estimate — and dealing its 300 characters onto one row
+            // runs them far past the panel edge as a solid bar. Deriving from
+            // length bounds the horizontal extent no matter what the height says.
+            const rows = Math.max(1, Math.min(MAX_WRAP_ROWS, Math.max(
+              Math.round(h / rowH),
+              Math.ceil((text.length - startChar) / COLS),
+            )));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
             const markH = Math.max(1, Math.min(step, step * 0.8));
