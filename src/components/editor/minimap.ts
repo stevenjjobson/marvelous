@@ -174,6 +174,14 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
   // rasterizer merges neighbours regardless, so runs are the honest primitive.
   const useGlyphs = mode === 'glyph';
   const perChar = mode === 'detail' || useGlyphs;
+  // Structural pictograms — table grids, mermaid boxes, image washes, math
+  // glyphs — stand IN PLACE OF a block's text. That is the right trade at
+  // silhouette scale, where the characters would be illegible mush and the
+  // shape is the only thing that can survive. In glyph mode it inverts: the
+  // pictogram is now the LOWER-fidelity choice, and a table drawn as an empty
+  // outlined grid is a hole in a panel whose whole job is to look like the
+  // page. So glyph mode renders those blocks as text, the way VS Code does.
+  const pictograms = !useGlyphs;
 
   // Reserve the panel's width via CM's own attribute system — CM rewrites
   // contentDOM's style attribute during updates, so a hand-set inline
@@ -587,7 +595,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const flushFence = () => {
           if (!fence) return;
           const h = Math.max(2, fence.y1 - fence.y0);
-          if (fence.mermaid) {
+          if (fence.mermaid && pictograms) {
             // Diagram pictogram: three linked boxes, no border (operator
             // aesthetic ruling). Degrades to one centered box when the
             // object is too short for three.
@@ -680,7 +688,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const block = view.lineBlockAt(line.from);
           const yTop = block.top * k;
           const yBot = (block.top + block.height) * k;
-          const blockH = Math.max(1, block.height * k - 0.4);
+          const blockH = Math.max(1, block.height * k - (perChar ? 0.15 : 0.4));
 
           if (fenced) {
             flushTable();
@@ -689,7 +697,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             } else {
               fence.y1 = Math.max(fence.y1, yBot);
             }
-            if (!fence.mermaid && text.length > 0) {
+            if ((!fence.mermaid || !pictograms) && text.length > 0) {
               // Code text as bars in the syntax tint (code doesn't wrap).
               ctx.fillStyle = codeColor;
               ctx.globalAlpha = 0.5 * dim;
@@ -722,7 +730,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
           // Math blocks ($$ … $$): grouped object like mermaid. A
           // single-line $$…$$ is its own object.
-          if (/^\s*\$\$/.test(text)) {
+          if (/^\s*\$\$/.test(text) && pictograms) {
             flushTable();
             if (!inMath) {
               math = { y0: yTop, y1: yBot };
@@ -735,12 +743,12 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             }
             continue;
           }
-          if (inMath && math) {
+          if (inMath && math && pictograms) {
             math.y1 = Math.max(math.y1, yBot);
             continue;
           }
 
-          if (/^\s*\|/.test(text)) {
+          if (/^\s*\|/.test(text) && pictograms) {
             if (!table) {
               // Column count from the header row: split on pipes, drop the
               // empty edge cells a leading/trailing pipe produces.
