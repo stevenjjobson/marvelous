@@ -20,12 +20,34 @@ import { diffLinesField } from './diffField';
  * and on theme switches (data-theme observer — colors resolve at draw).
  */
 
-const WIDTH = 84;
-/** Horizontal room the minimap column occupies at a pane's right edge
- *  (panel + reserved padding gap). Exported so chrome that must CLEAR the
- *  minimap (the floating editor toolbar) derives from the same fact instead
- *  of hardcoding a twin. */
-export const MINIMAP_CLEARANCE_PX = WIDTH + 12;
+/** Fidelity modes the toolbar's Map button cycles through, in cycle order.
+ *  'off' is IN the cycle so the button still hides the panel; the others buy
+ *  detail with horizontal room.
+ *
+ *  The governing number is px-per-column: the panel maps ~110 columns across
+ *  its drawable width, so 'silhouette' resolves 0.66px per character — under
+ *  a pixel, which is why it merges words into run bars rather than pretending
+ *  to draw characters the rasterizer would smear together anyway. 'detail'
+ *  widens the panel until a column clears 1px, which is the threshold where
+ *  per-character marks actually resolve. */
+export const MINIMAP_MODES = ['off', 'silhouette', 'detail'] as const;
+export type MinimapMode = (typeof MINIMAP_MODES)[number];
+
+/** Columns mapped across the drawable width, shared by every mode. */
+const COLS = 110;
+const MODE_WIDTH: Record<MinimapMode, number> = {
+  off: 0,
+  silhouette: 84,  // ~0.66px/col — sub-pixel, word runs
+  detail: 124,     // ~1.09px/col — per-character marks resolve
+};
+
+/** Horizontal room the minimap column occupies at a pane's right edge (panel
+ *  + reserved padding gap), or the plain inset when it is off. Exported so
+ *  chrome that must CLEAR the minimap (the floating editor toolbar) derives
+ *  from the same fact instead of hardcoding a twin. */
+export function minimapClearancePx(mode: MinimapMode): number {
+  return mode === 'off' ? 8 : MODE_WIDTH[mode] + 12;
+}
 const GUTTER_W = 4;
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
@@ -39,18 +61,26 @@ export interface MinimapSpec {
   /** CSS custom property for the changed-line color, resolved at draw time
    *  (canvas can't use var() strings) so theme switches repaint correctly. */
   colorVar?: string;
+  /** Fidelity mode. Fixes the panel width and the text-drawing strategy for
+   *  the life of this extension — callers construct one per mode. */
+  mode?: Exclude<MinimapMode, 'off'>;
 }
 
 export function layoutMinimap(spec: MinimapSpec = {}): Extension {
   const changed = spec.changed ?? new Set<number>();
   const colorVar = spec.colorVar ?? '--color-accent';
+  const mode = spec.mode ?? 'silhouette';
+  const panelWidth = MODE_WIDTH[mode];
+  // At >=1px per column a character is its own visible mark; below that the
+  // rasterizer merges neighbours regardless, so runs are the honest primitive.
+  const perChar = mode === 'detail';
 
   // Reserve the panel's width via CM's own attribute system — CM rewrites
   // contentDOM's style attribute during updates, so a hand-set inline
   // padding survives only on quiet views (it held in the static diff panes
   // and was wiped in live/edit). contentAttributes merges persistently.
   const reserveWidth = EditorView.contentAttributes.of({
-    style: `padding-right: ${MINIMAP_CLEARANCE_PX}px`,
+    style: `padding-right: ${minimapClearancePx(mode)}px`,
   });
 
   const plugin = ViewPlugin.fromClass(
@@ -68,7 +98,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       constructor(view: EditorView) {
         this.view = view;
         this.panel.style.cssText =
-          `position:absolute;top:0;right:0;bottom:0;width:${WIDTH}px;z-index:5;` +
+          `position:absolute;top:0;right:0;bottom:0;width:${panelWidth}px;z-index:5;` +
           'cursor:pointer;background:var(--color-bg-editor);' +
           'border-left:1px solid var(--color-border);contain:strict;user-select:none;';
         this.canvas.style.cssText = 'width:100%;height:100%;display:block;';
@@ -177,7 +207,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       drawBars() {
         const { view, canvas, panel } = this;
         const H = panel.clientHeight;
-        const W = WIDTH;
+        const W = panelWidth;
         if (H === 0) return;
         const dpr = window.devicePixelRatio || 1;
         if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
@@ -210,7 +240,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
         const left = GUTTER_W + 3;
         const drawable = W - left - 4;
-        const charW = drawable / 110; // ~110 columns mapped onto the panel
+        const charW = drawable / COLS;
 
         // Changed-line bands under the text runs: full-width translucent
         // wash so diff clusters read at a glance; saturated strip at the
@@ -315,6 +345,21 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // Word-run bars for one visual row — shared by prose lines and
         // code-block lines (which differ only in fill color/alpha).
         const drawRuns = (text: string, startChar: number, y: number, h: number) => {
+          // 'detail': one mark per character. Worth doing only above 1px per
+          // column — the gap keeps neighbours from fusing back into the run
+          // bar this mode exists to replace, so word shape and indentation
+          // survive instead of being averaged away.
+          if (perChar) {
+            const gap = Math.min(0.35, charW * 0.3);
+            const markW = Math.max(0.7, charW - gap);
+            const stop = Math.min(text.length, COLS);
+            for (let c = startChar; c < stop; c++) {
+              const code = text.charCodeAt(c);
+              if (code === 32 || code === 9) continue;
+              ctx.fillRect(left + c * charW, y, markW, h);
+            }
+            return;
+          }
           let run = -1;
           const limit = Math.min(text.length, 160);
           for (let c = startChar; c <= limit; c++) {

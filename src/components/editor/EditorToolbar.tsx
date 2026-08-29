@@ -6,7 +6,7 @@ import { useState, useRef, useEffect, Fragment } from 'react';
 import { useEditorStore, editorLanguageForPath, modeDisabledFor } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
-import { MINIMAP_CLEARANCE_PX } from './minimap';
+import { minimapClearancePx, MINIMAP_MODES } from './minimap';
 import { FONT_OPTIONS } from '../../lib/fonts';
 import { persistConfigPatch } from '../../lib/config';
 import type { EditorMode } from '../../lib/types';
@@ -99,6 +99,14 @@ export interface EditorToolbarProps {
   onSaveAs: () => void;
 }
 
+// Each names the mode the click will LAND on, not the current one — the
+// button is a cycle, so what matters is where it takes you.
+const MINIMAP_TITLES: Record<string, string> = {
+  off: 'Minimap: off — show silhouette',
+  silhouette: 'Minimap: silhouette — switch to detail (wider)',
+  detail: 'Minimap: detail — hide',
+};
+
 // Mode controls: Live keeps its own slot (the flagship mode); Edit is the
 // face of a split-button whose chevron dropdown carries the two markdown-only
 // render modes. Full selection state stays visible — the face highlights for
@@ -137,8 +145,9 @@ export function EditorToolbar({
     compareState ? s.preTransferSnapshots[compareState.path] : undefined
   );
   const restorePreTransfer = useEditorStore((s) => s.restorePreTransfer);
-  const minimapEnabled = useAppStore((s) => s.minimapEnabled);
-  const toggleMinimap = useAppStore((s) => s.toggleMinimap);
+  const minimapMode = useAppStore((s) => s.minimapMode);
+  const setMinimapMode = useAppStore((s) => s.setMinimapMode);
+  const minimap = MINIMAP_MODES[minimapMode] ?? 'off';
   const isDiffMode = compareState !== null;
   // Git surfaces (history toggle) exist only when the workspace is a repo.
   const gitAvailable = useWorkspaceStore((s) => s.workspace?.git != null);
@@ -169,29 +178,35 @@ export function EditorToolbar({
   // Preview/split keep the right-2 position — no minimap under the toolbar
   // there. The offset derives from the minimap's own exported clearance so
   // the two can't drift apart.
-  const clearMinimap = minimapEnabled && (isDiffMode || editorMode === 'edit' || editorMode === 'live');
+  const clearMinimap = minimap !== 'off' && (isDiffMode || editorMode === 'edit' || editorMode === 'live');
 
   // Shared between both toolbar branches: the minimap renders in the diff
   // panes too, so the control that governs it has to be reachable there —
   // otherwise the diff toolbar shifts left for a column it cannot toggle.
+  // Cycles fidelity rather than toggling: off -> silhouette -> detail -> off.
+  // One control for both visibility and detail, matching the gutter cycle
+  // (Ctrl+L) already established in the editor.
   const minimapButton = (
     <button
-      title="Minimap"
-      onClick={toggleMinimap}
+      title={MINIMAP_TITLES[minimap]}
+      onClick={() => setMinimapMode((minimapMode + 1) % MINIMAP_MODES.length)}
       className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer
-        ${minimapEnabled
-          ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
-          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+        ${minimap === 'off'
+          ? 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+          : 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
         }`}
     >
       <Map size={12} />
+      {/* Detail mode is the only one that costs extra width, so it is the only
+          one that needs to announce itself in the toolbar. */}
+      {minimap === 'detail' && <span className="ml-0.5 text-[8px] leading-none">HD</span>}
     </button>
   );
 
   return (
     <div
       className="absolute top-2 z-10 flex items-center gap-0.5 bg-[var(--color-bg-secondary)]/90 backdrop-blur-sm border border-[var(--color-border)] rounded-[var(--radius-md)] p-0.5"
-      style={{ right: clearMinimap ? MINIMAP_CLEARANCE_PX : 8 }}
+      style={{ right: clearMinimap ? minimapClearancePx(minimap) : 8 }}
     >
       {isDiffMode ? (
         <>

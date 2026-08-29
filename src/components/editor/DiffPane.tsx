@@ -5,7 +5,7 @@ import { EditorView, GutterMarker, gutterLineClass } from '@codemirror/view';
 import { RangeSet, RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
 import { ChevronLeft } from 'lucide-react';
-import { layoutMinimap } from './minimap';
+import { layoutMinimap, MINIMAP_MODES } from './minimap';
 import { diffLinesField, setDiffLines } from './diffField';
 import { useEditorStore, editorLanguageForPath, type CompareState } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
@@ -311,7 +311,8 @@ export function DiffPane({ compare }: { compare: CompareState }) {
   // first mount). Minimap colors are CSS var
   // NAMES, resolved inside its draw — no theme dep needed here. Prose wraps
   // for readability; code diffs stay unwrapped.
-  const minimapEnabled = useAppStore((s) => s.minimapEnabled);
+  const minimapMode = useAppStore((s) => s.minimapMode);
+  const minimap = MINIMAP_MODES[minimapMode] ?? 'off';
   const isCode = editorLanguageForPath(compare.path) === 'code';
 
   // CONTENT-FREE BY CONTRACT: these dep arrays must never grow a dep on
@@ -322,20 +323,20 @@ export function DiffPane({ compare }: { compare: CompareState }) {
   const leftExtensions = useMemo(() => [
     ...baseExtensions,
     ...(isCode ? [] : [EditorView.lineWrapping]),
-    ...(minimapEnabled ? [layoutMinimap({ colorVar: '--color-success' })] : []),
+    ...(minimap === 'off' ? [] : [layoutMinimap({ colorVar: '--color-success', mode: minimap })]),
     // Transfer-bar wake source: CM's idle measure refinement fires NO scroll
     // event, so scroll listening alone leaves buttons on stale estimated
     // positions. bumpBar is identity-stable — no extra memo dep.
     EditorView.updateListener.of((u) => {
       if (u.geometryChanged || u.docChanged) bumpBar();
     }),
-  ], [minimapEnabled, isCode, bumpBar]);
+  ], [minimap, isCode, bumpBar]);
 
   const rightExtensions = useMemo(() => [
     ...baseExtensions,
     ...(isCode ? [] : [EditorView.lineWrapping]),
-    ...(minimapEnabled ? [layoutMinimap({ colorVar: '--color-error' })] : []),
-  ], [minimapEnabled, isCode]);
+    ...(minimap === 'off' ? [] : [layoutMinimap({ colorVar: '--color-error', mode: minimap })]),
+  ], [minimap, isCode]);
 
   // Synchronized scrolling between the two CM scrollers. The editors are
   // their OWN scroll containers (height=100%, no outer overflow div) —

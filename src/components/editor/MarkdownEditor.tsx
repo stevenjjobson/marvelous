@@ -7,7 +7,7 @@ import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type E
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { search } from '@codemirror/search';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree, foldable, foldedRanges, foldEffect, unfoldEffect, codeFolding } from '@codemirror/language';
-import { layoutMinimap } from './minimap';
+import { layoutMinimap, MINIMAP_MODES, type MinimapMode } from './minimap';
 import { tags as t } from '@lezer/highlight';
 import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, editorLanguageForPath, type EditorLanguage } from '../../stores/editorStore';
@@ -1651,8 +1651,20 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
  */
 // Layout-true minimap (see ./minimap.ts — single coordinate system from
 // CM's own layout, exact under wraps/masks/widgets). Module-level: the
-// ViewPlugin instantiates per view. Toggled via appStore.minimapEnabled.
-const minimapExtension = layoutMinimap();
+// ViewPlugin instantiates per view. Driven by appStore.minimapMode.
+//
+// Cached PER MODE rather than rebuilt: each mode bakes its panel width and
+// draw strategy in at construction, and CM extension identity has to stay
+// stable across re-renders or every repaint tears the plugin down.
+const minimapExtensions = new Map<MinimapMode, Extension>();
+function minimapFor(mode: Exclude<MinimapMode, 'off'>): Extension {
+  let ext = minimapExtensions.get(mode);
+  if (!ext) {
+    ext = layoutMinimap({ mode });
+    minimapExtensions.set(mode, ext);
+  }
+  return ext;
+}
 
 // Explicit search config, two jobs: pins the Ctrl+F panel placement
 // (bottom, operator ruling 2026-07-29 — .cm-panels-bottom border themed)
@@ -1796,7 +1808,8 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
     return () => { cancelled = true; };
   }, [activeTabPath, language]);
 
-  const minimapEnabled = useAppStore((s) => s.minimapEnabled);
+  const minimapMode = useAppStore((s) => s.minimapMode);
+  const minimap = MINIMAP_MODES[minimapMode] ?? 'off';
   const extensions = useMemo(
     () => [
       ...buildMarkdownExtensions(readOnly, language),
@@ -1807,9 +1820,9 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       // layers are stripped at the tab boundary (the dominant distortion was
       // hidden-but-present masked lines); residual wrap drift on long prose
       // lines is proportional and minor.
-      ...(minimapEnabled ? [minimapExtension] : []),
+      ...(minimap === 'off' ? [] : [minimapFor(minimap)]),
     ],
-    [readOnly, livePreview, language, codeLang, activeTabPath, minimapEnabled],
+    [readOnly, livePreview, language, codeLang, activeTabPath, minimap],
   );
 
   if (!activeTab) return null;

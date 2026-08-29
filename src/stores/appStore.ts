@@ -18,8 +18,10 @@ interface AppState {
   sidebarCollapsed: boolean;
   /** Hides the header row (repo pins + git badge) for non-users of it. */
   headerCollapsed: boolean;
-  /** VS Code-style minimap in the CM editor panes. */
-  minimapEnabled: boolean;
+  /** VS Code-style minimap in the CM editor panes, as an index into
+   *  MINIMAP_MODES (0 = off). The toolbar's Map button cycles it rather than
+   *  toggling, so fidelity and visibility share one control. */
+  minimapMode: number;
   /** Close-guard modal: window close was intercepted over dirty tabs. While
    *  true the modal owns the close flow — the close-requested handler
    *  preventDefaults everything (Alt+F4 spam mid-save must not destroy
@@ -41,7 +43,7 @@ interface AppState {
   setGutterVisibility: (v: number) => void;
   toggleSidebar: () => void;
   toggleHeader: () => void;
-  toggleMinimap: () => void;
+  setMinimapMode: (v: number) => void;
   setCloseGuardOpen: (open: boolean) => void;
   setExpandedDiagram: (d: { code: string; mermaidTheme: 'default' | 'dark' } | null) => void;
 }
@@ -88,7 +90,16 @@ export const useAppStore = create<AppState>((set) => ({
   })(),
   sidebarCollapsed: localStorage.getItem('marvelous-sidebar-collapsed') === 'true',
   headerCollapsed: localStorage.getItem('marvelous-header-collapsed') === 'true',
-  minimapEnabled: localStorage.getItem('marvelous-minimap') !== 'false',
+  minimapMode: (() => {
+    const raw = localStorage.getItem('marvelous-minimap-mode');
+    if (raw !== null) {
+      const n = parseInt(raw, 10);
+      if (Number.isInteger(n) && n >= 0 && n <= 2) return n;
+    }
+    // Migrate the superseded on/off flag: previously-enabled lands on the
+    // silhouette mode, which is exactly what that flag used to draw.
+    return localStorage.getItem('marvelous-minimap') === 'false' ? 0 : 1;
+  })(),
   closeGuardOpen: false,
   expandedDiagram: null,
 
@@ -129,7 +140,10 @@ export const useAppStore = create<AppState>((set) => ({
 
   toggleSidebar: () => togglePersisted('marvelous-sidebar-collapsed', 'sidebarCollapsed'),
   toggleHeader: () => togglePersisted('marvelous-header-collapsed', 'headerCollapsed'),
-  toggleMinimap: () => togglePersisted('marvelous-minimap', 'minimapEnabled'),
+  setMinimapMode: (v) => {
+    localStorage.setItem('marvelous-minimap-mode', String(v));
+    set({ minimapMode: v });
+  },
   setCloseGuardOpen: (open) => set({ closeGuardOpen: open }),
   setExpandedDiagram: (d) => set({ expandedDiagram: d }),
 }));
@@ -137,7 +151,7 @@ export const useAppStore = create<AppState>((set) => ({
 // One shared localStorage-persisted boolean toggle for the three flags above.
 function togglePersisted(
   storageKey: string,
-  prop: 'sidebarCollapsed' | 'headerCollapsed' | 'minimapEnabled',
+  prop: 'sidebarCollapsed' | 'headerCollapsed',
 ) {
   useAppStore.setState((state) => {
     const next = !state[prop];
