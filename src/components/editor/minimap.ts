@@ -1,5 +1,7 @@
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
+import { syntaxTree, forceParsing } from '@codemirror/language';
+import { highlightTree, tagHighlighter, tags as t } from '@lezer/highlight';
 import type { Extension } from '@codemirror/state';
 import { diffLinesField } from './diffField';
 
@@ -49,6 +51,46 @@ export function minimapClearancePx(mode: MinimapMode): number {
   return mode === 'off' ? 8 : MODE_WIDTH[mode] + 12;
 }
 const GUTTER_W = 4;
+
+// ── Syntax coloring ──
+// Emits short KEYS rather than CSS classes, so the draw can resolve each to a
+// concrete color once per repaint (canvas cannot use var() strings). The tag
+// groupings deliberately mirror markdownHighlightStyle in MarkdownEditor —
+// same tags, same CSS variables — so the minimap's palette IS the editor's
+// palette and the panel reads as a scaled-down copy of the page rather than a
+// separate coloring of it.
+const TOKEN_KEYS = tagHighlighter([
+  { tag: [t.heading1, t.heading2, t.heading3, t.heading4, t.heading5, t.heading6], class: 'head' },
+  { tag: [t.link, t.url], class: 'link' },
+  { tag: t.monospace, class: 'mono' },
+  { tag: t.keyword, class: 'kw' },
+  { tag: [t.string, t.special(t.string)], class: 'str' },
+  { tag: [t.lineComment, t.blockComment], class: 'cmt' },
+  { tag: [t.number, t.bool, t.atom, t.null], class: 'num' },
+  { tag: [t.typeName, t.className, t.namespace], class: 'type' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], class: 'fn' },
+  { tag: [t.variableName, t.propertyName], class: 'var' },
+  { tag: t.operator, class: 'op' },
+]);
+
+/** Time budget for pulling the parser ahead of the viewport. The minimap draws
+ *  the WHOLE document but CodeMirror only parses lazily around what is on
+ *  screen, so without this the colored region would stop wherever the user has
+ *  scrolled. Bounded and fail-soft: whatever is parsed gets colored, the rest
+ *  falls back to the flat prose fill, and successive repaints advance it. */
+const PARSE_BUDGET_MS = 25;
+
+/** Above this, syntax coloring is skipped and the flat prose fill stands.
+ *  Two reasons, and the visual one binds first: past roughly a thousand lines
+ *  a document line occupies under a pixel of panel, so adjacent token colors
+ *  average into a single muddy wash that carries no information. The tree walk
+ *  also allocates a span per token, which is real GC pressure at this size for
+ *  a picture nobody can read. Structure (headings, code blocks, tables) still
+ *  draws — that channel survives at any scale. */
+const SYNTAX_MAX_LINES = 5000;
+
+interface TokenSpan { from: number; to: number; color: string }
+
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
@@ -238,6 +280,50 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // different MATERIAL than prose (operator ruling 2026-08-01).
         const codeColor = style.getPropertyValue('--color-syntax-string').trim() || accent;
 
+        // Token palette, resolved once per repaint from the live theme.
+        const sv = (name: string, fallback: string) =>
+          style.getPropertyValue(name).trim() || fallback;
+        const tokenColor: Record<string, string> = {
+          head: accent,
+          link: sv('--color-info', accent),
+          mono: sv('--color-warning', accent),
+          kw: sv('--color-syntax-keyword', accent),
+          str: sv('--color-syntax-string', accent),
+          cmt: sv('--color-syntax-comment', textColor),
+          num: sv('--color-syntax-constant', accent),
+          type: sv('--color-syntax-type', accent),
+          fn: sv('--color-syntax-function', accent),
+          var: sv('--color-syntax-variable', textColor),
+          op: sv('--color-syntax-operator', textColor),
+        };
+
+        // One traversal for the whole document, not one per line: the spans
+        // come out sorted by position, so the line loop below consumes them
+        // with a moving cursor instead of re-querying the tree 20k times.
+        const spans: TokenSpan[] = [];
+        if (doc.lines <= SYNTAX_MAX_LINES) {
+          try {
+            forceParsing(view, doc.length, PARSE_BUDGET_MS);
+            highlightTree(syntaxTree(view.state), TOKEN_KEYS, (from, to, cls) => {
+              const color = tokenColor[cls];
+              if (color) spans.push({ from, to, color });
+            });
+          } catch {
+            // Fail-soft: an unparsed doc simply draws uncolored.
+          }
+        }
+        let spanCursor = 0;
+        // Spans overlapping the line currently being drawn, refreshed by the
+        // loop and read by drawRuns.
+        let lineSpans: TokenSpan[] = [];
+        let lineFrom = 0;
+        const colorAt = (pos: number): string | null => {
+          for (let j = 0; j < lineSpans.length; j++) {
+            if (pos >= lineSpans[j].from && pos < lineSpans[j].to) return lineSpans[j].color;
+          }
+          return null;
+        };
+
         const left = GUTTER_W + 3;
         const drawable = W - left - 4;
         const charW = drawable / COLS;
@@ -349,6 +435,23 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // column — the gap keeps neighbours from fusing back into the run
           // bar this mode exists to replace, so word shape and indentation
           // survive instead of being averaged away.
+          // Syntax coloring rides on top of the caller's fill: a token color
+          // wins where the parser found one, and the caller's own styling
+          // (heading accent, quote muting, code tint) stands everywhere else.
+          // Restored on the way out so callers keep their invariants.
+          const baseFill = ctx.fillStyle;
+          const baseAlpha = ctx.globalAlpha;
+          let painted: string | null = null;
+          const use = (col: string | null) => {
+            if (col === painted) return;
+            painted = col;
+            ctx.fillStyle = col ?? (baseFill as string);
+            // Colored tokens carry their hue at a firmer alpha — at the prose
+            // fill's 0.3 the palette washes out to grey and the whole point
+            // of coloring is lost.
+            ctx.globalAlpha = col ? Math.min(1, baseAlpha * 2.2) : baseAlpha;
+          };
+
           if (perChar) {
             const gap = Math.min(0.35, charW * 0.3);
             const markW = Math.max(0.7, charW - gap);
@@ -356,22 +459,36 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             for (let c = startChar; c < stop; c++) {
               const code = text.charCodeAt(c);
               if (code === 32 || code === 9) continue;
+              use(colorAt(lineFrom + c));
               ctx.fillRect(left + c * charW, y, markW, h);
             }
+            use(null);
+            ctx.globalAlpha = baseAlpha;
             return;
           }
+          // Runs break on whitespace AND on a color change, so a run bar never
+          // straddles two token colors.
           let run = -1;
+          let runColor: string | null = null;
           const limit = Math.min(text.length, 160);
+          const flushRun = (end: number) => {
+            if (run === -1) return;
+            const x = left + Math.min(run, COLS) * charW;
+            const w = Math.max(charW, (Math.min(end, COLS) - Math.min(run, COLS)) * charW);
+            use(runColor);
+            ctx.fillRect(x, y, w, h);
+            run = -1;
+          };
           for (let c = startChar; c <= limit; c++) {
             const ws = c === limit || text.charCodeAt(c) === 32 || text.charCodeAt(c) === 9;
-            if (!ws && run === -1) run = c;
-            else if (ws && run !== -1) {
-              const x = left + Math.min(run, 110) * charW;
-              const w = Math.max(charW, (Math.min(c, 110) - Math.min(run, 110)) * charW);
-              ctx.fillRect(x, y, w, h);
-              run = -1;
-            }
+            if (ws) { flushRun(c); continue; }
+            const col = colorAt(lineFrom + c);
+            if (run === -1) { run = c; runColor = col; }
+            else if (col !== runColor) { flushRun(c); run = c; runColor = col; }
           }
+          flushRun(limit);
+          use(null);
+          ctx.globalAlpha = baseAlpha;
         };
 
         const flushFence = () => {
@@ -453,6 +570,16 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         for (let i = 1; i <= doc.lines; i++) {
           const line = doc.line(i);
           const text = line.text;
+          // Span window for this line. Lines advance monotonically and spans
+          // are position-sorted, so the cursor only ever moves forward —
+          // retiring spans that ended before this line, then collecting those
+          // that overlap it.
+          lineFrom = line.from;
+          while (spanCursor < spans.length && spans[spanCursor].to <= line.from) spanCursor++;
+          lineSpans = [];
+          for (let j = spanCursor; j < spans.length && spans[j].from < line.to; j++) {
+            if (spans[j].to > line.from) lineSpans.push(spans[j]);
+          }
           const isFenceDelim = /^\s*(```|~~~)/.test(text);
           const wasInFence = inFence;
           if (isFenceDelim) inFence = !inFence;
