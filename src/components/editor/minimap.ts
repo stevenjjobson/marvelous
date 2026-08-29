@@ -12,14 +12,27 @@ import { diffLinesField } from './diffField';
  * or widgets add height (measured: permanently offset on real files).
  *
  * Single coordinate system: CodeMirror's own layout. Every y-position comes
- * from `view.lineBlockAt(...).top` and the scale from `view.contentHeight` —
- * the same numbers the editor scrolls by — so canvas rows, the viewport
- * overlay, and click/drag targets CANNOT drift from the text. Always-fit
- * scaling (whole document on the panel; no canvas scrolling).
+ * from `view.lineBlockAt(...).top` and the scale from CodeMirror's own layout
+ * — the same numbers the editor scrolls by — so canvas rows, the viewport
+ * overlay, and click/drag targets CANNOT drift from the text.
  *
- * Draw paths are split for cost: scrolling only moves the overlay div;
- * the bar canvas repaints on doc/geometry changes (debounced while typing)
- * and on theme switches (data-theme observer — colors resolve at draw).
+ * FIXED DENSITY, SCROLLING PANEL. The scale comes from the mode's target
+ * pixels-per-line (MODE_ROW_PX), not from the document's length, and the panel
+ * shows a window onto the document rather than all of it. Always-fit was the
+ * earlier rule and it capped fidelity absolutely: a long file compressed until
+ * a line was a fraction of a pixel, which no amount of per-character drawing
+ * survives. A document that already fits still expands to fill the panel.
+ *
+ * `originY()` is the panel's scroll offset, DERIVED from the editor's scroll
+ * position rather than held independently — the two cannot disagree. Every
+ * doc-to-panel conversion subtracts it, and the inverse (click, drag) adds it
+ * back, so there is still exactly one coordinate system.
+ *
+ * Draw paths are split for cost: the bar canvas repaints on doc/geometry
+ * changes (debounced while typing), on scroll (the visible window moved), and
+ * on theme switches (data-theme observer — colors resolve at draw). Scroll
+ * repaints stay cheap because off-panel rows are culled before any canvas work
+ * and token spans are cached against the syntax tree that produced them.
  */
 
 /** Fidelity modes the toolbar's Map button cycles through, in cycle order.
@@ -191,6 +204,24 @@ function glyphAtlas(color: string, font: string): GlyphAtlas {
 }
 
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
+
+/** Panel pixels per editor line, per mode — the scale is now FIXED by the
+ *  density each mode needs rather than by how long the document happens to be.
+ *  These are the thresholds the modes were built against: glyph density needs
+ *  GLYPH_MIN_H before a character carries any ink variation, detail marks need
+ *  enough room not to fuse, and silhouette bars stay legible at 2px.
+ *
+ *  Always-fit was the previous rule, and it meant a long document compressed
+ *  until every line was a fraction of a pixel — no amount of per-character work
+ *  survives that. Holding density constant and SCROLLING the panel is what VS
+ *  Code does, and it also bounds the draw to one panel's worth of lines instead
+ *  of the whole file. */
+const MODE_ROW_PX: Record<MinimapMode, number> = {
+  off: 0,
+  silhouette: 2,
+  detail: 3,
+  glyph: 4,
+};
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
 const SEARCH_LANE_W = 4; // right-edge tick lane (diff owns the left strip)
@@ -245,6 +276,13 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
        *  parse can be nudged forward without spinning when it cannot advance. */
       parsedTo = -1;
       idleTimer = 0;
+      /** Token spans, cached against the syntax tree that produced them. The
+       *  panel repaints on every scroll frame now, and re-walking the tree at
+       *  that rate is the one cost that would actually be felt. Lezer hands
+       *  back the same Tree object until the parse advances, so identity is a
+       *  sound cache key; a theme change clears it (colors are baked in). */
+      spansTree: unknown = null;
+      spansCache: TokenSpan[] = [];
       themeObserver: MutationObserver;
       drag: { grabOffset: number } | null = null;
       view: EditorView;
@@ -265,11 +303,15 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         view.dom.appendChild(this.panel); // .cm-editor is position:relative
         view.scrollDOM.addEventListener('scroll', this.onScroll);
         this.panel.addEventListener('mousedown', this.onMouseDown);
+        this.panel.addEventListener('wheel', this.onWheel, { passive: false });
         window.addEventListener('mousemove', this.onMouseMove);
         window.addEventListener('mouseup', this.onMouseUp);
         // Colors resolve at draw time; a theme switch changes them without
         // any CM update, so watch the root's data-theme attribute.
-        this.themeObserver = new MutationObserver(() => this.scheduleBars(false));
+        this.themeObserver = new MutationObserver(() => {
+          this.spansTree = null; // colors are baked into the cached spans
+          this.scheduleBars(false);
+        });
         this.themeObserver.observe(document.documentElement, {
           attributes: true,
           attributeFilter: ['data-theme'],
@@ -285,6 +327,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       update(u: ViewUpdate) {
         if (u.docChanged) {
           this.parsedTo = -1; // new content — the parse frontier is meaningless
+          this.spansTree = null;
           this.scheduleBars(true); // debounce while typing
         }
         else if (u.geometryChanged) this.scheduleBars(false);
@@ -334,11 +377,50 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       }
 
       /** Content CSS px -> panel CSS px. Always-fit: whole doc on the panel. */
+      /** Panel pixels per editor pixel. Fixed by the mode's target density,
+       *  except when the whole document already fits — a short file still
+       *  expands to fill the panel rather than huddling at the top. */
       k(): number {
-        return Math.min(this.panel.clientHeight / Math.max(this.view.contentHeight, 1), MAX_SCALE);
+        const H = this.panel.clientHeight;
+        const content = Math.max(this.view.contentHeight, 1);
+        const dense = Math.min(MODE_ROW_PX[mode] / Math.max(this.view.defaultLineHeight, 1), MAX_SCALE);
+        if (content * dense <= H) return Math.min(H / content, MAX_SCALE);
+        return dense;
       }
 
-      onScroll = () => this.scheduleOverlay();
+      /** The panel's own scroll offset, in panel pixels. Derived from the
+       *  editor's scroll position rather than held independently, so the two
+       *  can never disagree: at the top of the file the panel shows the top,
+       *  at the bottom it shows the bottom, and the viewport box travels
+       *  within the panel in between. Zero whenever the document fits. */
+      originY(): number {
+        const H = this.panel.clientHeight;
+        const total = this.view.contentHeight * this.k();
+        if (total <= H) return 0;
+        const { scrollTop, scrollHeight, clientHeight } = this.view.scrollDOM;
+        const max = scrollHeight - clientHeight;
+        const frac = max > 0 ? Math.min(1, Math.max(0, scrollTop / max)) : 0;
+        return frac * (total - H);
+      }
+
+      // Scrolling now changes WHICH slice of the document the panel shows, so
+      // it needs a repaint and not merely an overlay move. Cheap: the draw is
+      // culled to the visible band.
+      onScroll = () => {
+        this.scheduleOverlay();
+        this.scheduleBars(false);
+      };
+
+      /** Wheel over the panel scrolls the editor, same as VS Code. Passive is
+       *  off so the page behind cannot take the gesture instead. */
+      onWheel = (e: WheelEvent) => {
+        e.preventDefault();
+        const { scrollDOM } = this.view;
+        scrollDOM.scrollTop = Math.max(0, Math.min(
+          scrollDOM.scrollTop + e.deltaY,
+          scrollDOM.scrollHeight - scrollDOM.clientHeight,
+        ));
+      };
 
       scheduleOverlay() {
         cancelAnimationFrame(this.rafOverlay);
@@ -362,7 +444,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       positionOverlay() {
         const k = this.k();
         const { scrollTop, clientHeight } = this.view.scrollDOM;
-        this.overlay.style.top = `${scrollTop * k}px`;
+        this.overlay.style.top = `${scrollTop * k - this.originY()}px`;
         this.overlay.style.height = `${Math.max(8, clientHeight * k)}px`;
       }
 
@@ -382,6 +464,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         ctx.clearRect(0, 0, W, H);
 
         const k = this.k();
+        // Panel-space origin: every doc-derived y below is offset by this, so
+        // the panel shows a WINDOW onto the document rather than all of it.
+        const origin = this.originY();
         const doc = view.state.doc;
         if (doc.lines > MAX_LINES) return;
 
@@ -425,15 +510,22 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // One traversal for the whole document, not one per line: the spans
         // come out sorted by position, so the line loop below consumes them
         // with a moving cursor instead of re-querying the tree 20k times.
-        const spans: TokenSpan[] = [];
+        let spans: TokenSpan[] = [];
         if (doc.lines <= SYNTAX_MAX_LINES) {
           try {
-            forceParsing(view, doc.length, PARSE_BUDGET_MS);
             const tree = syntaxTree(view.state);
-            highlightTree(tree, TOKEN_KEYS, (from, to, cls) => {
-              const color = tokenColor[cls];
-              if (color) spans.push({ from, to, color });
-            });
+            if (tree.length < doc.length) forceParsing(view, doc.length, PARSE_BUDGET_MS);
+            const parsed = syntaxTree(view.state);
+            if (this.spansTree === parsed) {
+              spans = this.spansCache;
+            } else {
+              highlightTree(parsed, TOKEN_KEYS, (from, to, cls) => {
+                const color = tokenColor[cls];
+                if (color) spans.push({ from, to, color });
+              });
+              this.spansTree = parsed;
+              this.spansCache = spans;
+            }
             // One frame-sized budget will not reach the end of a long
             // document, and once the view goes idle nothing else triggers a
             // repaint — so color would stop partway down and stay there. The
@@ -441,8 +533,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             // the panel fills in progressively without ever competing with the
             // editor for a frame. The strict comparison stops it when the
             // parser can make no further progress.
-            if (tree.length < doc.length && tree.length > this.parsedTo) {
-              this.parsedTo = tree.length;
+            if (parsed.length < doc.length && parsed.length > this.parsedTo) {
+              this.parsedTo = parsed.length;
               window.clearTimeout(this.idleTimer);
               this.idleTimer = whenIdle(() => this.scheduleBars(false));
             }
@@ -475,7 +567,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         for (const ln of changedLines) {
           if (ln < 1 || ln > doc.lines) continue;
           const block = view.lineBlockAt(doc.line(ln).from);
-          const y = block.top * k;
+          const y = block.top * k - origin;
           const h = Math.max(2, block.height * k);
           ctx.globalAlpha = 0.16;
           ctx.fillStyle = changeColor;
@@ -504,7 +596,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
                 const { from, to } = step.value;
                 if (from === to) continue; // zero-length regexp match (a*) — no tick
                 const block = view.lineBlockAt(from);
-                const y = block.top * k;
+                const y = block.top * k - origin;
                 const h = Math.max(2, block.height * k);
                 searchTicks.push({ y, h });
                 if (from === sel.from && to === sel.to) {
@@ -576,6 +668,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           text: string, from: number, to: number,
           xCol: number, y: number, h: number, fallback: string,
         ) => {
+          if (y > H || y + h < 0) return; // off-panel: the whole point of scrolling
           const glyphs = useGlyphs && h >= GLYPH_MIN_H;
           const markW = Math.max(0.7, charW - Math.min(0.35, charW * 0.3));
           const cellH = Math.max(1, h);
@@ -603,6 +696,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         };
 
         const drawRuns = (text: string, startChar: number, y: number, h: number) => {
+          if (y > H || y + h < 0) return; // off-panel
           // 'detail': one mark per character. Worth doing only above 1px per
           // column — the gap keeps neighbours from fusing back into the run
           // bar this mode exists to replace, so word shape and indentation
@@ -776,8 +870,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           if (isFenceDelim) inFence = !inFence;
           const fenced = wasInFence || isFenceDelim;
           const block = view.lineBlockAt(line.from);
-          const yTop = block.top * k;
-          const yBot = (block.top + block.height) * k;
+          const yTop = block.top * k - origin;
+          const yBot = (block.top + block.height) * k - origin;
           const blockH = Math.max(1, block.height * k - (perChar ? 0.15 : 0.4));
           // A block far taller than its text needs is a RENDERED WIDGET — a
           // live-mode table, mermaid diagram or math block. Its source lines
@@ -1041,7 +1135,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       scrollToPanelY(y: number, grabOffset: number) {
         const k = this.k();
         const { scrollDOM } = this.view;
-        const target = (y - grabOffset) / k;
+        const target = (y - grabOffset + this.originY()) / k;
         scrollDOM.scrollTop = Math.max(
           0,
           Math.min(target, scrollDOM.scrollHeight - scrollDOM.clientHeight),
@@ -1053,7 +1147,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         e.preventDefault();
         const y = this.panelY(e);
         const k = this.k();
-        const overlayTop = this.view.scrollDOM.scrollTop * k;
+        const overlayTop = this.view.scrollDOM.scrollTop * k - this.originY();
         const overlayH = Math.max(8, this.view.scrollDOM.clientHeight * k);
         const onOverlay = y >= overlayTop && y <= overlayTop + overlayH;
         // Grab the overlay where clicked; a click outside jumps first
@@ -1085,6 +1179,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         this.themeObserver.disconnect();
         this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
         this.panel.removeEventListener('mousedown', this.onMouseDown);
+        this.panel.removeEventListener('wheel', this.onWheel);
         window.removeEventListener('mousemove', this.onMouseMove);
         window.removeEventListener('mouseup', this.onMouseUp);
         this.panel.remove();
