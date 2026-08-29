@@ -144,6 +144,13 @@ const MAX_WRAP_ROWS = 64;
  *  overlap a neighbouring line by a pixel or two; being locatable is worth
  *  more than that at this scale. */
 const MIN_OBJECT_H = 7;
+/** How many panel-heights the offscreen band covers. Bigger means fewer
+ *  re-renders while scrolling, at proportionally more memory; three keeps a
+ *  screenful either side of the window, which absorbs ordinary scrolling. */
+const BAND_PANELS = 3;
+/** Hard ceiling on the band's height. Browsers reject canvases past ~32k px
+ *  in a dimension, and a long document at fixed density passes that easily. */
+const MAX_BAND_PX = 8000;
 /** Rasterization size for the atlas. Deliberately comfortable rather than
  *  minimap-sized: asking the font rasterizer for a ~2px glyph saturates its
  *  cell and bleeds into its neighbours, which erases the very spacing that
@@ -283,6 +290,13 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
        *  sound cache key; a theme change clears it (colors are baked in). */
       spansTree: unknown = null;
       spansCache: TokenSpan[] = [];
+      /** Offscreen band: the rendered strip the visible panel is cut from. */
+      band: HTMLCanvasElement | null = null;
+      bandTop = 0;
+      bandSig = '';
+      /** Bumped whenever the band's CONTENT (not its geometry) is invalidated
+       *  — a document edit, a theme switch, new diff or search state. */
+      bandEpoch = 0;
       themeObserver: MutationObserver;
       drag: { grabOffset: number } | null = null;
       view: EditorView;
@@ -310,6 +324,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // any CM update, so watch the root's data-theme attribute.
         this.themeObserver = new MutationObserver(() => {
           this.spansTree = null; // colors are baked into the cached spans
+          this.invalidateBand();
           this.scheduleBars(false);
         });
         this.themeObserver.observe(document.documentElement, {
@@ -324,18 +339,27 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         view.requestMeasure({ read: () => null, write: () => this.scheduleBars(false) });
       }
 
+      /** Discard the cached band. Called for everything that changes what the
+       *  band DEPICTS; deliberately NOT called on scroll, which changes only
+       *  which part of it is on screen — that is the whole saving. */
+      invalidateBand() {
+        this.bandEpoch++;
+      }
+
       update(u: ViewUpdate) {
         if (u.docChanged) {
           this.parsedTo = -1; // new content — the parse frontier is meaningless
           this.spansTree = null;
+          this.invalidateBand();
           this.scheduleBars(true); // debounce while typing
         }
-        else if (u.geometryChanged) this.scheduleBars(false);
+        // Measured heights replacing estimates moves every row below them.
+        else if (u.geometryChanged) { this.invalidateBand(); this.scheduleBars(false); }
         else {
           const dl = this.diffLinesDelta(u);
-          if (dl === 'first') this.scheduleBars(false); // compare-open bands, no lag
-          else if (dl === 'later') this.scheduleBars(true); // per-keystroke redispatch — debounce
-          else if (this.searchStateChanged(u)) this.scheduleBars(false);
+          if (dl === 'first') { this.invalidateBand(); this.scheduleBars(false); } // compare-open bands, no lag
+          else if (dl === 'later') { this.invalidateBand(); this.scheduleBars(true); } // per-keystroke redispatch — debounce
+          else if (this.searchStateChanged(u)) { this.invalidateBand(); this.scheduleBars(false); }
           else if (u.viewportChanged) this.scheduleOverlay();
         }
       }
@@ -448,8 +472,14 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         this.overlay.style.height = `${Math.max(8, clientHeight * k)}px`;
       }
 
+      /** Paint the visible window. The expensive render goes into an offscreen
+       *  BAND covering several panel-heights; scrolling inside that band is a
+       *  single blit, which is both far cheaper than re-rendering and free of
+       *  the partial-draw flicker a mid-scroll repaint produces. The band is
+       *  re-rendered only when the window leaves it, or when the document,
+       *  theme, geometry or scale changes. */
       drawBars() {
-        const { view, canvas, panel } = this;
+        const { canvas, panel } = this;
         const H = panel.clientHeight;
         const W = panelWidth;
         if (H === 0) return;
@@ -464,9 +494,45 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         ctx.clearRect(0, 0, W, H);
 
         const k = this.k();
-        // Panel-space origin: every doc-derived y below is offset by this, so
-        // the panel shows a WINDOW onto the document rather than all of it.
         const origin = this.originY();
+        const totalH = this.view.contentHeight * k;
+        const bandH = Math.max(H, Math.min(totalH, H * BAND_PANELS));
+        // Band is capped by the browser's canvas height limit as well as by
+        // BAND_PANELS — a tall document must never allocate an invalid canvas.
+        const cap = Math.min(bandH, MAX_BAND_PX);
+        const wantTop = Math.max(0, Math.min(origin - (cap - H) / 2, totalH - cap));
+        const sig = `${W}|${cap}|${dpr}|${k}|${this.bandEpoch}`;
+
+        const stale = this.bandSig !== sig ||
+          origin < this.bandTop || origin + H > this.bandTop + cap;
+        if (stale) {
+          if (!this.band) this.band = document.createElement('canvas');
+          if (this.band.width !== Math.round(W * dpr) || this.band.height !== Math.round(cap * dpr)) {
+            this.band.width = Math.round(W * dpr);
+            this.band.height = Math.round(cap * dpr);
+          }
+          const bctx = this.band.getContext('2d');
+          if (!bctx) return;
+          bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          bctx.clearRect(0, 0, W, cap);
+          this.renderBand(bctx, cap, wantTop);
+          this.bandTop = wantTop;
+          this.bandSig = sig;
+        }
+        ctx.drawImage(
+          this.band!,
+          0, Math.round((origin - this.bandTop) * dpr), Math.round(W * dpr), Math.round(H * dpr),
+          0, 0, W, H,
+        );
+      }
+
+      /** Render `bandH` panel-pixels of the document starting at panel-space
+       *  offset `origin`. Identical to the old whole-panel draw — it simply
+       *  targets a taller surface at an arbitrary offset. */
+      renderBand(ctx: CanvasRenderingContext2D, H: number, origin: number) {
+        const { view } = this;
+        const W = panelWidth;
+        const k = this.k();
         const doc = view.state.doc;
         if (doc.lines > MAX_LINES) return;
 
@@ -536,7 +602,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             if (parsed.length < doc.length && parsed.length > this.parsedTo) {
               this.parsedTo = parsed.length;
               window.clearTimeout(this.idleTimer);
-              this.idleTimer = whenIdle(() => this.scheduleBars(false));
+              this.idleTimer = whenIdle(() => {
+                this.invalidateBand(); // newly parsed region carries new colour
+                this.scheduleBars(false);
+              });
             }
           } catch {
             // Fail-soft: an unparsed doc simply draws uncolored.
