@@ -936,6 +936,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // pre-scanned over the lines above the band using iterLines, which
         // touches text only and performs no layout work at all.
         let startLine = 1;
+        // Set when the band opens INSIDE a fence: the delimiter that named the
+        // language is above the band, so its kind has to be carried in or the
+        // fence would be misread as plain code.
+        let carriedFenceMermaid = false;
         {
           const topDocY = Math.max(0, origin / k);
           if (topDocY > 0) {
@@ -945,7 +949,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           if (startLine > 1) {
             let n = 1;
             for (const t of doc.iterLines(1, startLine)) {
-              if (/^\s*(```|~~~)/.test(t)) inFence = !inFence;
+              if (/^\s*(```|~~~)/.test(t)) {
+                if (!inFence) carriedFenceMermaid = /^\s*(```|~~~)\s*mermaid/i.test(t);
+                inFence = !inFence;
+              }
               else if (n === 1 && t.trim() === '---') inFrontmatter = true;
               else if (inFrontmatter && t.trim() === '---') inFrontmatter = false;
               n++;
@@ -996,8 +1003,17 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             if (!fence) {
               fence = {
                 y0: yTop, y1: yBot,
-                mermaid: /^\s*(```|~~~)\s*mermaid/i.test(text),
-                pict: usePictogram,
+                mermaid: isFenceDelim
+                  ? /^\s*(```|~~~)\s*mermaid/i.test(text)
+                  : carriedFenceMermaid,
+                // A mermaid fence ALWAYS takes its pictogram, in every mode.
+                // Its source is a diagram DSL, not prose: the characters carry
+                // no useful shape at this scale and the diagram glyph is
+                // strictly more informative, so there is nothing to gain by
+                // drawing the text — the same call already made for images.
+                // Tables keep the widget heuristic, because a table's source
+                // IS tabular text and worth drawing when it is on screen.
+                pict: true,
               };
             } else {
               fence.y1 = Math.max(fence.y1, yBot);
