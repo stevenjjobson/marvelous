@@ -271,14 +271,19 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
   // rasterizer merges neighbours regardless, so runs are the honest primitive.
   const useGlyphs = mode === 'glyph';
   const perChar = mode === 'detail' || useGlyphs;
-  // Structural pictograms — table grids, mermaid boxes, image washes, math
-  // glyphs — stand IN PLACE OF a block's text. That is the right trade at
-  // silhouette scale, where the characters would be illegible mush and the
-  // shape is the only thing that can survive. In glyph mode it inverts: the
-  // pictogram is now the LOWER-fidelity choice, and a table drawn as an empty
-  // outlined grid is a hole in a panel whose whole job is to look like the
-  // page. So glyph mode renders those blocks as text, the way VS Code does.
-  const pictograms = !useGlyphs;
+  // Structural objects — tables, diagrams, math blocks, images — always draw
+  // their PICTOGRAM, in every mode. An earlier revision tried to draw their
+  // source as characters in glyph mode, gated on a "is this a rendered widget?"
+  // heuristic inferred from block height. The heuristic was a proxy for a fact
+  // it could not see and misread it twice: a mermaid fence whose widget height
+  // lands on a different line than its delimiter, and a table in edit mode
+  // where no widget exists at all.
+  //
+  // The premise was wrong anyway. These objects mean their SHAPE at this scale.
+  // A 14-column table's source is fourteen 8-character cells at roughly a pixel
+  // each — noise, not text — while its grid says "wide table" instantly. Prose
+  // is the only content whose characters survive being shrunk this far, and
+  // prose is what the per-character modes are for.
 
   // Reserve the panel's width via CM's own attribute system — CM rewrites
   // contentDOM's style attribute during updates, so a hand-set inline
@@ -724,7 +729,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // ruled code block; tables → grid (row separators + column rules
         // from the header row's pipes).
         let inFence = false;
-        let fence: { y0: number; y1: number; mermaid: boolean; pict: boolean } | null = null;
+        let fence: { y0: number; y1: number; mermaid: boolean } | null = null;
         let table: { y0: number; y1: number; tops: number[]; nCols: number; rows: number } | null = null;
         let inFrontmatter = false;
         let inMath = false;
@@ -882,7 +887,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const flushFence = () => {
           if (!fence) return;
           const h = Math.max(MIN_OBJECT_H, fence.y1 - fence.y0);
-          if (fence.mermaid && fence.pict) {
+          if (fence.mermaid) {
             // Diagram pictogram: three linked boxes, no border (operator
             // aesthetic ruling). Degrades to one centered box when the
             // object is too short for three.
@@ -1028,15 +1033,6 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             break;
           }
           const blockH = Math.max(1, block.height * k - (perChar ? 0.15 : 0.4));
-          // A block far taller than its text needs is a RENDERED WIDGET — a
-          // live-mode table, mermaid diagram or math block. Its source lines
-          // are hidden, so drawing characters would paint text the reader
-          // cannot see, into space the widget actually occupies; the pictogram
-          // is the honest representation there. Raw source (edit mode) has a
-          // block height of about one line, and there the text IS what is on
-          // screen, so glyph mode draws it.
-          const widgetBlock = block.height > lineH * 1.6 && text.length <= COLS;
-          const usePictogram = pictograms || widgetBlock;
 
           if (fenced) {
             flushTable();
@@ -1046,19 +1042,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
                 mermaid: isFenceDelim
                   ? /^\s*(```|~~~)\s*mermaid/i.test(text)
                   : carriedFenceMermaid,
-                // A mermaid fence ALWAYS takes its pictogram, in every mode.
-                // Its source is a diagram DSL, not prose: the characters carry
-                // no useful shape at this scale and the diagram glyph is
-                // strictly more informative, so there is nothing to gain by
-                // drawing the text — the same call already made for images.
-                // Tables keep the widget heuristic, because a table's source
-                // IS tabular text and worth drawing when it is on screen.
-                pict: true,
               };
             } else {
               fence.y1 = Math.max(fence.y1, yBot);
             }
-            if ((!fence.mermaid || !fence.pict) && text.length > 0) {
+            if (!fence.mermaid && text.length > 0) {
               // Code text as bars in the syntax tint (code doesn't wrap).
               ctx.fillStyle = codeColor;
               ctx.globalAlpha = 0.5 * dim;
@@ -1091,7 +1079,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
           // Math blocks ($$ … $$): grouped object like mermaid. A
           // single-line $$…$$ is its own object.
-          if (/^\s*\$\$/.test(text) && usePictogram) {
+          if (/^\s*\$\$/.test(text)) {
             flushTable();
             if (!inMath) {
               math = { y0: yTop, y1: yBot };
@@ -1110,12 +1098,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           }
 
           if (/^\s*\|/.test(text)) {
-            // Decided ONCE, at the first row, then held for the whole table.
-            // Per-row deciding is what rendered tables half-and-half: in live
-            // preview only the FIRST row carries the rendered widget's height,
-            // so it opened a grid while every following row failed the test,
-            // flushed that one-row grid and drew itself as characters.
-            if (table || usePictogram) {
+            {
               if (!table) {
                 // Column count from the header row: split on pipes, drop the
                 // empty edge cells a leading/trailing pipe produces.
