@@ -24,7 +24,15 @@ export function pickMermaidTheme(theme: string): MermaidBucket {
 /** Cache/identity key. Callers that key their OWN per-diagram state (zoom, for
  *  instance) should use this so their entries line up with the SVG's. */
 export function mermaidCacheKey(bucket: MermaidBucket, code: string): string {
-  return `${bucket}|${code}`;
+  // Trimmed, so two callers that derive the SAME diagram by different routes
+  // still land on one entry. The widget slices its source from the parse tree's
+  // CodeText node; the background prewarm rebuilds it from raw lines, because
+  // it must reach diagrams past the parser's lazy frontier. Those agree on the
+  // content and can disagree on surrounding whitespace, which no diagram
+  // depends on — and an un-normalized key would have split them into two cache
+  // entries, quietly making the prewarm useless for the exact case it exists
+  // to serve.
+  return `${bucket}|${code.trim()}`;
 }
 
 // Rendered-SVG cache keyed on the COLLAPSED bucket, not the raw theme name, so
@@ -86,4 +94,73 @@ export function queueMermaidRender(bucket: MermaidBucket, code: string): Promise
   // escapes as an unhandled rejection; `run` keeps the rejection for the caller.
   chain = run.catch(() => {});
   return run;
+}
+
+// ── Height knowledge ──
+// A widget's height is unknown to CodeMirror until the widget is in the DOM and
+// measured, and CM only builds DOM near the viewport. Without help it estimates
+// an unrendered mermaid block from its LINE COUNT — a ten-line flowchart guessed
+// at ten lines tall, where the diagram is several hundred pixels. Every surface
+// derived from the height map is wrong by that difference until you scroll to
+// it: the scrollbar, the gutter, and the minimap's picture of the document.
+//
+// Three sources, best first: a height actually measured after a render; the
+// intrinsic height of a cached SVG; a guess from the source. The first two are
+// facts, and the background prewarm below exists to turn the third into the
+// second before anyone scrolls there.
+const heightCache = new Map<string, number>();
+
+/** Record a REAL measured height. Called after a render lands and the browser
+ *  has laid it out. */
+export function recordMermaidHeight(bucket: MermaidBucket, code: string, px: number): void {
+  if (px > 0 && Number.isFinite(px)) heightCache.set(mermaidCacheKey(bucket, code), px);
+}
+
+/** Mermaid emits `viewBox="0 0 W H"`; the SVG then scales to its container's
+ *  width, so H is the height at full size and an upper bound below it. */
+function svgIntrinsicHeight(svg: string): number | null {
+  const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+  if (!m) return null;
+  const h = parseFloat(m[2]);
+  return Number.isFinite(h) && h > 0 ? h : null;
+}
+
+/** Best available height for a diagram that may never have been on screen.
+ *  Never returns 0 — an unknown diagram is better over-estimated than treated
+ *  as a couple of text lines. */
+export function estimateMermaidHeight(bucket: MermaidBucket, code: string): number {
+  const measured = heightCache.get(mermaidCacheKey(bucket, code));
+  if (measured) return Math.round(measured);
+
+  const svg = svgCache.get(mermaidCacheKey(bucket, code));
+  if (svg) {
+    const intrinsic = svgIntrinsicHeight(svg);
+    // Clamped: a very tall diagram scaled down to the pane's width would not
+    // occupy its intrinsic height, and over-guessing by a screenful is worse
+    // than under-guessing by a little.
+    if (intrinsic) return Math.round(Math.min(intrinsic, 640));
+  }
+
+  // Nothing rendered yet. Node-ish lines are the only signal in the source.
+  let lines = 1;
+  for (let i = code.indexOf('\n'); i !== -1; i = code.indexOf('\n', i + 1)) lines++;
+  return Math.min(560, Math.max(140, lines * 26));
+}
+
+/** Render every diagram in `blocks` that is not already cached, on the shared
+ *  queue, so heights are known BEFORE the reader scrolls to them. Bounded per
+ *  call: a document full of diagrams should warm progressively across idle
+ *  slices rather than seize the renderer in one go. */
+export function prewarmMermaid(bucket: MermaidBucket, blocks: string[], max = 4): number {
+  let started = 0;
+  for (const code of blocks) {
+    if (started >= max) break;
+    if (svgCache.has(mermaidCacheKey(bucket, code))) continue;
+    started++;
+    // Fire and forget: queueMermaidRender caches on success and swallows
+    // failures into the chain, and a diagram that will not render simply keeps
+    // the source-derived estimate.
+    void queueMermaidRender(bucket, code).catch(() => {});
+  }
+  return started;
 }

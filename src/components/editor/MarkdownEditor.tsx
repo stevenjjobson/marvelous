@@ -18,7 +18,10 @@ import { stripDfdLayers } from '../../lib/dfd';
 import { basename } from '../../lib/path';
 import { locateTableCell, escapeCell } from '../../lib/markdown-table-edit';
 import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
-import { pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender, mermaidCacheKey } from '../../lib/mermaid-render';
+import {
+  pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender, mermaidCacheKey,
+  estimateMermaidHeight, recordMermaidHeight, prewarmMermaid,
+} from '../../lib/mermaid-render';
 import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/pan-zoom';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
@@ -1490,6 +1493,12 @@ class MermaidWidget extends WidgetType {
   // eq + cache on the BUCKET, not the raw theme: a same-mode theme switch yields an identical
   // SVG, so it should reuse the DOM / cache rather than force a redundant re-render.
   eq(other: MermaidWidget) { return other.code === this.code && other.mermaidTheme === this.mermaidTheme; }
+  /** What CodeMirror uses for this block until the widget is built and measured
+   *  — and CM only builds DOM near the viewport, so for most of a document this
+   *  IS the height. The default is the block's line count, which reads a
+   *  ten-line flowchart as ten lines tall instead of a few hundred pixels, and
+   *  everything derived from the height map inherits that error. */
+  get estimatedHeight() { return estimateMermaidHeight(this.mermaidTheme, this.code); }
   toDOM(view: EditorView) {
     // Outer wrapper is what CM measures — it carries the vertical spacing as padding so
     // the height map (and thus the gutters) counts it (see .cm-lp-mermaid-wrap). The inner
@@ -1556,7 +1565,14 @@ class MermaidWidget extends WidgetType {
         // which has no geometry change to react to. Tables need none of this
         // because they build synchronously and are already the right height
         // when CM first measures them.
-        view.requestMeasure();
+        //
+        // The read phase is also where the true height becomes knowable, so it
+        // is banked for estimatedHeight — every later mount of this diagram,
+        // on-screen or not, then starts from a fact instead of a guess.
+        view.requestMeasure({
+          read: () => wrap.getBoundingClientRect().height,
+          write: (h: number) => recordMermaidHeight(bucket, code, h),
+        });
       })
       .catch((err: unknown) => {
         // Replaces the whole panel, so a failed diagram carries no controls and
@@ -1636,7 +1652,75 @@ const liveBlockField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, livePreviewClicks];
+// Background diagram prewarm. CodeMirror only builds widgets near the viewport,
+// so a diagram further down has never rendered and its height is a guess — and
+// the guess is what the scrollbar, the gutter and the minimap are drawn from.
+// This walks the document on idle and renders the diagrams nobody has scrolled
+// to yet, which turns those guesses into measured facts ahead of the reader.
+//
+// Cheap by construction: renders go through the shared queue (one at a time,
+// cached, failures swallowed), a few per pass so a diagram-heavy document warms
+// progressively instead of seizing the renderer, and each diagram is requested
+// once per view.
+const PREWARM_IDLE_MS = 400;
+const PREWARM_PER_PASS = 3;
+/** Fence bodies are rejoined with this before hashing, so a prewarmed diagram's
+ *  cache key matches the one the widget will build from the same source. */
+const NL = '\n';
+
+const mermaidPrewarm = ViewPlugin.fromClass(class {
+  timer = 0;
+  requested = new Set<string>();
+  view: EditorView;
+
+  constructor(view: EditorView) { this.view = view; this.schedule(); }
+  update(u: ViewUpdate) { if (u.docChanged) this.schedule(); }
+  destroy() { window.clearTimeout(this.timer); }
+
+  schedule() {
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.run(), PREWARM_IDLE_MS);
+  }
+
+  /** Every fenced mermaid block in the document, in order. */
+  collect(): string[] {
+    const blocks: string[] = [];
+    let inFence = false;
+    let isMermaid = false;
+    let buf: string[] = [];
+    for (const text of this.view.state.doc.iterLines()) {
+      if (/^\s*(```|~~~)/.test(text)) {
+        if (!inFence) {
+          inFence = true;
+          isMermaid = /^\s*(```|~~~)\s*mermaid/i.test(text);
+          buf = [];
+        } else {
+          if (isMermaid && buf.length) blocks.push(buf.join(NL));
+          inFence = false;
+          isMermaid = false;
+        }
+        continue;
+      }
+      if (inFence && isMermaid) buf.push(text);
+    }
+    return blocks;
+  }
+
+  run() {
+    const bucket = pickMermaidTheme(useAppStore.getState().theme);
+    const pending = this.collect()
+      .filter((code) => !this.requested.has(mermaidCacheKey(bucket, code)));
+    if (!pending.length) return;
+    for (const code of pending.slice(0, PREWARM_PER_PASS)) {
+      this.requested.add(mermaidCacheKey(bucket, code));
+    }
+    prewarmMermaid(bucket, pending, PREWARM_PER_PASS);
+    // More diagrams than one pass takes — continue on the next idle slice.
+    if (pending.length > PREWARM_PER_PASS) this.schedule();
+  }
+});
+
+const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, livePreviewClicks, mermaidPrewarm];
 
 /**
  * Build the canonical markdown-editor extension set used by
