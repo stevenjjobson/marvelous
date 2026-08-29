@@ -155,6 +155,12 @@ const MAX_WRAP_ROWS = 64;
  *  overlap a neighbouring line by a pixel or two; being locatable is worth
  *  more than that at this scale. */
 const MIN_OBJECT_H = 7;
+/** Minimum spacing between a table's grid rules. Rules closer than this stop
+ *  reading as a grid and alias into a hatch — a 0.75px line at a fractional
+ *  coordinate is drawn as two grey half-pixels, and a dense run of them moires.
+ *  Denser grids are SUBSAMPLED rather than dropped: "many columns" still shows,
+ *  it just stops claiming an exact count it cannot render. */
+const MIN_RULE_GAP = 3;
 /** How many panel-heights the offscreen band covers. Bigger means fewer
  *  re-renders while scrolling, at proportionally more memory; three keeps a
  *  screenful either side of the window, which absorbs ordinary scrolling. */
@@ -930,21 +936,31 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // collapsed into one rendered widget block (live mode).
           const tops = [...new Set(table.tops.map((t) => Math.round(t)))];
           if (tops.length > 2) {
+            // Thinned to the rule gap: at the per-character modes' row pitch a
+            // rule per table row is denser than the grid can resolve.
+            let lastDrawn = -Infinity;
             for (const t of tops) {
-              if (t > table.y0 + 1 && t < table.y1 - 1) ctx.fillRect(left, t, drawable, 0.75);
+              if (t <= table.y0 + 1 || t >= table.y1 - 1) continue;
+              if (t - lastDrawn < MIN_RULE_GAP) continue;
+              ctx.fillRect(left, Math.round(t), drawable, 0.75);
+              lastDrawn = t;
             }
           } else if (h > 6) {
-            const n = Math.min(table.rows, Math.max(2, Math.floor(h / 3)));
+            const n = Math.min(table.rows, Math.max(2, Math.floor(h / MIN_RULE_GAP)));
             for (let r = 1; r < n; r++) {
-              ctx.fillRect(left, table.y0 + (h * r) / n, drawable, 0.75);
+              ctx.fillRect(left, Math.round(table.y0 + (h * r) / n), drawable, 0.75);
             }
           }
           // Column rules: evenly distributed across the object's width —
           // header-pipe CHAR positions bunched every short table into the
           // left quarter of the panel (operator-reported). Column COUNT is
           // what carries meaning at this scale, not cell widths.
-          for (let ci = 1; ci < table.nCols; ci++) {
-            ctx.fillRect(left + (drawable * ci) / table.nCols, table.y0, 0.75, h);
+          // Subsampled when the columns are finer than the rule gap — a wide
+          // table drew every one of them into a moire instead of a grid.
+          const colGap = drawable / table.nCols;
+          const stride = colGap >= MIN_RULE_GAP ? 1 : Math.ceil(MIN_RULE_GAP / colGap);
+          for (let ci = stride; ci < table.nCols; ci += stride) {
+            ctx.fillRect(Math.round(left + colGap * ci), table.y0, 0.75, h);
           }
           table = null;
         };
