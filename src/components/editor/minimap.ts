@@ -39,12 +39,23 @@ import { diffLinesField } from './diffField';
  *  'off' is IN the cycle so the button still hides the panel; the others buy
  *  detail with horizontal room.
  *
- *  The governing number is px-per-column: the panel maps ~110 columns across
- *  its drawable width, so 'silhouette' resolves 0.66px per character — under
- *  a pixel, which is why it merges words into run bars rather than pretending
- *  to draw characters the rasterizer would smear together anyway. 'detail'
- *  widens the panel until a column clears 1px, which is the threshold where
- *  per-character marks actually resolve. */
+ *  The governing number is px-per-column: the panel maps COLS columns across
+ *  its drawable width. 'silhouette' resolves 0.66px per character — under a
+ *  pixel, which is why it merges words into run bars rather than pretending to
+ *  draw characters. The per-character modes widen to about 1px per column,
+ *  which is what VS Code's minimap runs at.
+ *
+ *  Width is NOT a glyph-legibility threshold, though an earlier revision of
+ *  this file assumed it was and over-provisioned accordingly. That assumption
+ *  belonged to a design that rasterized each glyph at its final ~2px size,
+ *  where too little width genuinely destroyed the shape. The atlas now renders
+ *  at ATLAS_PX and downsamples, which averages real coverage and degrades
+ *  smoothly well under 1px. What width actually buys is horizontal RESOLUTION
+ *  — whether the gap between two words survives — so detail and glyph want the
+ *  same room, and cycling between them no longer reflows the editor.
+ *
+ *  The other knob is COLS: fewer columns across the same width raises
+ *  px-per-column, at the cost of clipping long lines earlier. */
 export const MINIMAP_MODES = ['off', 'silhouette', 'detail', 'glyph'] as const;
 export type MinimapMode = (typeof MINIMAP_MODES)[number];
 
@@ -52,9 +63,9 @@ export type MinimapMode = (typeof MINIMAP_MODES)[number];
 const COLS = 110;
 const MODE_WIDTH: Record<MinimapMode, number> = {
   off: 0,
-  silhouette: 84,  // ~0.66px/col — sub-pixel, word runs
-  detail: 124,     // ~1.09px/col — per-character marks resolve
-  glyph: 148,      // ~1.25px/col — enough device pixels to sample glyph shape
+  silhouette: 84,  // ~0.66px/col — sub-pixel; word RUNS, not characters
+  detail: 120,     // ~0.99px/col — a mark per column, VS Code's own density
+  glyph: 120,      // same width: downsampled glyphs need no more room than marks
 };
 
 /** Horizontal room the minimap column occupies at a pane's right edge (panel
