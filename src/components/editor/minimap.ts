@@ -109,6 +109,10 @@ const GLYPH_N = GLYPH_LAST - GLYPH_FIRST + 1;
 /** Below this row height the cell has too few device pixels to carry density,
  *  and glyph mode falls back to detail's per-character marks for that row. */
 const GLYPH_MIN_H = 3;
+/** Safety bound on how many visual rows one wrapped doc line is dealt across.
+ *  A pathological single-line document (minified JSON, a giant table row)
+ *  would otherwise turn one drawRuns call into thousands of blits. */
+const MAX_WRAP_ROWS = 64;
 const ATLAS_CACHE = new Map<string, HTMLCanvasElement>();
 const ATLAS_CACHE_MAX = 120;
 
@@ -530,25 +534,46 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             // Same reasoning as colored runs: glyph ink is already thinner than
             // a solid mark, so the caller's prose alpha would erase it.
             ctx.globalAlpha = Math.min(1, baseAlpha * 2.2);
-            const stop = Math.min(text.length, COLS);
-            for (let c = startChar; c < stop; c++) {
-              const code = text.charCodeAt(c);
-              if (code === 32 || code === 9) continue;
-              if (code < GLYPH_FIRST || code > GLYPH_LAST) {
-                // Outside the atlas (accents, CJK, symbols) — a mark keeps the
-                // column occupied rather than punching a hole in the text.
-                use(colorAt(lineFrom + c));
-                ctx.fillRect(left + c * charW, y, Math.max(0.7, charW - 0.3), h);
-                continue;
+            // A DOC line can occupy many VISUAL rows once it wraps, and the
+            // block height already accounts for that. Laying the whole line on
+            // one row would stretch each character to the full block height —
+            // at ~1.25px wide that is a vertical smear, and adjacent smears
+            // fuse into a solid bar. So the text is dealt across the rows the
+            // wrap actually produced, which is both what the editor shows and
+            // what makes the panel read as text.
+            const rowH = Math.max(1, lineH * k);
+            const rows = Math.max(1, Math.min(Math.round(h / rowH), MAX_WRAP_ROWS));
+            const step = h / rows;
+            const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
+            // Glyphs keep their natural aspect (monospace advance is ~0.6em)
+            // rather than filling a row that may be taller than one text line.
+            const cellH = Math.max(2, Math.min(step, charW / 0.6 * 1.3));
+            for (let r = 0; r < rows; r++) {
+              const from = startChar + r * perRow;
+              if (from >= text.length) break;
+              const to = Math.min(text.length, from + perRow);
+              const ry = y + r * step;
+              for (let c = from; c < to; c++) {
+                const code = text.charCodeAt(c);
+                if (code === 32 || code === 9) continue;
+                const col = colorAt(lineFrom + c);
+                const x = left + (c - from) * charW;
+                if (code < GLYPH_FIRST || code > GLYPH_LAST) {
+                  // Outside the atlas (accents, CJK, symbols) — a mark keeps
+                  // the column occupied rather than punching a hole in the run.
+                  use(col);
+                  ctx.fillRect(x, ry, Math.max(0.7, charW - 0.3), cellH);
+                  continue;
+                }
+                use(null); // drawImage carries its own color; drop any fill override
+                const atlas = glyphAtlas(charW, cellH, dpr, col ?? (baseFill as string), glyphFont);
+                const cellW = atlas.width / GLYPH_N;
+                ctx.drawImage(
+                  atlas,
+                  (code - GLYPH_FIRST) * cellW, 0, cellW, atlas.height,
+                  x, ry, charW, cellH,
+                );
               }
-              const col = colorAt(lineFrom + c) ?? (baseFill as string);
-              const atlas = glyphAtlas(charW, h, dpr, col, glyphFont);
-              const cellW = atlas.width / GLYPH_N;
-              ctx.drawImage(
-                atlas,
-                (code - GLYPH_FIRST) * cellW, 0, cellW, atlas.height,
-                left + c * charW, y, charW, h,
-              );
             }
             ctx.globalAlpha = baseAlpha;
             return;
@@ -556,12 +581,24 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           if (perChar) {
             const gap = Math.min(0.35, charW * 0.3);
             const markW = Math.max(0.7, charW - gap);
-            const stop = Math.min(text.length, COLS);
-            for (let c = startChar; c < stop; c++) {
-              const code = text.charCodeAt(c);
-              if (code === 32 || code === 9) continue;
-              use(colorAt(lineFrom + c));
-              ctx.fillRect(left + c * charW, y, markW, h);
+            // Wrapped across visual rows for the same reason as glyphs above:
+            // a mark stretched over a tall block is a bar, not a character.
+            const rowH = Math.max(1, lineH * k);
+            const rows = Math.max(1, Math.min(Math.round(h / rowH), MAX_WRAP_ROWS));
+            const step = h / rows;
+            const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
+            const markH = Math.max(1, Math.min(step, step * 0.8));
+            for (let r = 0; r < rows; r++) {
+              const from = startChar + r * perRow;
+              if (from >= text.length) break;
+              const to = Math.min(text.length, from + perRow);
+              const ry = y + r * step;
+              for (let c = from; c < to; c++) {
+                const code = text.charCodeAt(c);
+                if (code === 32 || code === 9) continue;
+                use(colorAt(lineFrom + c));
+                ctx.fillRect(left + (c - from) * charW, ry, markW, markH);
+              }
             }
             use(null);
             ctx.globalAlpha = baseAlpha;
