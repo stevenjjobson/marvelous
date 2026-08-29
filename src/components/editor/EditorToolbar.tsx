@@ -104,7 +104,8 @@ export interface EditorToolbarProps {
 const MINIMAP_TITLES: Record<string, string> = {
   off: 'Minimap: off — show silhouette',
   silhouette: 'Minimap: silhouette — switch to detail (wider)',
-  detail: 'Minimap: detail — hide',
+  detail: 'Minimap: detail — switch to glyphs (widest)',
+  glyph: 'Minimap: glyphs — hide',
 };
 
 // Mode controls: Live keeps its own slot (the flagship mode); Edit is the
@@ -200,6 +201,7 @@ export function EditorToolbar({
       {/* Detail mode is the only one that costs extra width, so it is the only
           one that needs to announce itself in the toolbar. */}
       {minimap === 'detail' && <span className="ml-0.5 text-[8px] leading-none">HD</span>}
+      {minimap === 'glyph' && <span className="ml-0.5 text-[8px] leading-none">Aa</span>}
     </button>
   );
 

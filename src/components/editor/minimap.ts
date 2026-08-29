@@ -32,7 +32,7 @@ import { diffLinesField } from './diffField';
  *  to draw characters the rasterizer would smear together anyway. 'detail'
  *  widens the panel until a column clears 1px, which is the threshold where
  *  per-character marks actually resolve. */
-export const MINIMAP_MODES = ['off', 'silhouette', 'detail'] as const;
+export const MINIMAP_MODES = ['off', 'silhouette', 'detail', 'glyph'] as const;
 export type MinimapMode = (typeof MINIMAP_MODES)[number];
 
 /** Columns mapped across the drawable width, shared by every mode. */
@@ -41,6 +41,7 @@ const MODE_WIDTH: Record<MinimapMode, number> = {
   off: 0,
   silhouette: 84,  // ~0.66px/col — sub-pixel, word runs
   detail: 124,     // ~1.09px/col — per-character marks resolve
+  glyph: 148,      // ~1.25px/col — enough device pixels to sample glyph shape
 };
 
 /** Horizontal room the minimap column occupies at a pane's right edge (panel
@@ -91,6 +92,62 @@ const SYNTAX_MAX_LINES = 5000;
 
 interface TokenSpan { from: number; to: number; color: string }
 
+// ── Glyph atlas ('glyph' mode) ──
+// At ~1.25px per column a glyph is NOT a readable letter, and pretending
+// otherwise is the trap. What actually reproduces the look of text is INK
+// DENSITY: an 'm' is dark, an 'i' is sparse, a '.' is nearly empty. Rendering
+// each character into a cell and letting the rasterizer antialias it down
+// captures exactly that, which is why VS Code's minimap reads as prose rather
+// than as bars — its characters aren't legible either.
+//
+// One atlas per (cell, color, font): a strip of printable ASCII blitted per
+// character with drawImage, which is cheap enough at these row counts where a
+// per-character fillText would not be.
+const GLYPH_FIRST = 33;   // '!' — space is skipped by the caller
+const GLYPH_LAST = 126;   // '~'
+const GLYPH_N = GLYPH_LAST - GLYPH_FIRST + 1;
+/** Below this row height the cell has too few device pixels to carry density,
+ *  and glyph mode falls back to detail's per-character marks for that row. */
+const GLYPH_MIN_H = 3;
+const ATLAS_CACHE = new Map<string, HTMLCanvasElement>();
+const ATLAS_CACHE_MAX = 120;
+
+function glyphAtlas(cw: number, ch: number, dpr: number, color: string, font: string) {
+  // Quantized: row height varies continuously with document length, so without
+  // this the cache would take a fresh entry on every scale nudge.
+  const qw = Math.round(cw * 4) / 4;
+  const qh = Math.round(ch * 4) / 4;
+  const key = `${qw}|${qh}|${dpr}|${color}|${font}`;
+  const hit = ATLAS_CACHE.get(key);
+  if (hit) return hit;
+
+  const cvs = document.createElement('canvas');
+  cvs.width = Math.max(1, Math.ceil(qw * GLYPH_N * dpr));
+  cvs.height = Math.max(1, Math.ceil(qh * dpr));
+  const c = cvs.getContext('2d');
+  if (c) {
+    c.scale(dpr, dpr);
+    // Monospace advance is ~0.6em, so this is the size at which a character
+    // fills its column without spilling into the next one.
+    const px = Math.min(qh * 0.95, qw / 0.6);
+    c.font = `${px}px ${font}`;
+    c.fillStyle = color;
+    c.textBaseline = 'alphabetic';
+    const baseline = qh - Math.max(0.25, qh * 0.15); // leave a descender sliver
+    for (let i = 0; i < GLYPH_N; i++) {
+      c.fillText(String.fromCharCode(GLYPH_FIRST + i), i * qw, baseline);
+    }
+  }
+  // Plain FIFO eviction — entries are tiny and the working set is one or two
+  // scales per theme, so recency tracking would cost more than it saves.
+  if (ATLAS_CACHE.size >= ATLAS_CACHE_MAX) {
+    const oldest = ATLAS_CACHE.keys().next().value;
+    if (oldest !== undefined) ATLAS_CACHE.delete(oldest);
+  }
+  ATLAS_CACHE.set(key, cvs);
+  return cvs;
+}
+
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
@@ -115,7 +172,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
   const panelWidth = MODE_WIDTH[mode];
   // At >=1px per column a character is its own visible mark; below that the
   // rasterizer merges neighbours regardless, so runs are the honest primitive.
-  const perChar = mode === 'detail';
+  const useGlyphs = mode === 'glyph';
+  const perChar = mode === 'detail' || useGlyphs;
 
   // Reserve the panel's width via CM's own attribute system — CM rewrites
   // contentDOM's style attribute during updates, so a hand-set inline
@@ -279,6 +337,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // Code-block bars render in a syntax tint so code reads as a
         // different MATERIAL than prose (operator ruling 2026-08-01).
         const codeColor = style.getPropertyValue('--color-syntax-string').trim() || accent;
+
+        // The editor's own monospace stack, so the minimap samples the shapes
+        // actually on screen rather than a generic fallback.
+        const glyphFont = style.getPropertyValue('--font-editor').trim() ||
+          getComputedStyle(view.contentDOM).fontFamily || 'monospace';
 
         // Token palette, resolved once per repaint from the live theme.
         const sv = (name: string, fallback: string) =>
@@ -452,6 +515,36 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             ctx.globalAlpha = col ? Math.min(1, baseAlpha * 2.2) : baseAlpha;
           };
 
+          // Glyph rows blit real character shapes; rows too short to hold any
+          // density fall through to marks, which is the same call VS Code makes
+          // when its minimap scale drops below renderCharacters' threshold.
+          if (useGlyphs && h >= GLYPH_MIN_H) {
+            // Same reasoning as colored runs: glyph ink is already thinner than
+            // a solid mark, so the caller's prose alpha would erase it.
+            ctx.globalAlpha = Math.min(1, baseAlpha * 2.2);
+            const stop = Math.min(text.length, COLS);
+            for (let c = startChar; c < stop; c++) {
+              const code = text.charCodeAt(c);
+              if (code === 32 || code === 9) continue;
+              if (code < GLYPH_FIRST || code > GLYPH_LAST) {
+                // Outside the atlas (accents, CJK, symbols) — a mark keeps the
+                // column occupied rather than punching a hole in the text.
+                use(colorAt(lineFrom + c));
+                ctx.fillRect(left + c * charW, y, Math.max(0.7, charW - 0.3), h);
+                continue;
+              }
+              const col = colorAt(lineFrom + c) ?? (baseFill as string);
+              const atlas = glyphAtlas(charW, h, dpr, col, glyphFont);
+              const cellW = atlas.width / GLYPH_N;
+              ctx.drawImage(
+                atlas,
+                (code - GLYPH_FIRST) * cellW, 0, cellW, atlas.height,
+                left + c * charW, y, charW, h,
+              );
+            }
+            ctx.globalAlpha = baseAlpha;
+            return;
+          }
           if (perChar) {
             const gap = Math.min(0.35, charW * 0.3);
             const markW = Math.max(0.7, charW - gap);

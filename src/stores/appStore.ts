@@ -94,7 +94,11 @@ export const useAppStore = create<AppState>((set) => ({
     const raw = localStorage.getItem('marvelous-minimap-mode');
     if (raw !== null) {
       const n = parseInt(raw, 10);
-      if (Number.isInteger(n) && n >= 0 && n <= 2) return n;
+      // Lower bound only. An index past the end of MINIMAP_MODES resolves to
+      // 'off' at the read site and the toolbar's modulo cycle pulls it back in
+      // range on the next click, so this does not need to know the mode count
+      // — which keeps the store from importing an editor component.
+      if (Number.isInteger(n) && n >= 0) return n;
     }
     // Migrate the superseded on/off flag: previously-enabled lands on the
     // silhouette mode, which is exactly what that flag used to draw.
