@@ -124,6 +124,13 @@ const GLYPH_MIN_H = 3;
  *  A pathological single-line document (minified JSON, a giant table row)
  *  would otherwise turn one drawRuns call into thousands of blits. */
 const MAX_WRAP_ROWS = 64;
+/** Floor on the drawn height of a rendered OBJECT — diagram, table, math
+ *  block, image. Their true extent can scale to a couple of pixels on a long
+ *  document, at which point the pictogram degrades to a smudge and the object
+ *  stops being findable, which is the one job it has. Drawing to a floor can
+ *  overlap a neighbouring line by a pixel or two; being locatable is worth
+ *  more than that at this scale. */
+const MIN_OBJECT_H = 7;
 /** Rasterization size for the atlas. Deliberately comfortable rather than
  *  minimap-sized: asking the font rasterizer for a ~2px glyph saturates its
  *  cell and bleeds into its neighbours, which erases the very spacing that
@@ -543,7 +550,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
         const flushMath = () => {
           if (!math) return;
-          const h = Math.max(2, math.y1 - math.y0);
+          const h = Math.max(MIN_OBJECT_H, math.y1 - math.y0);
           // Math object: faint wash + an ƒ glyph when tall enough.
           ctx.fillStyle = textColor;
           ctx.globalAlpha = 0.06 * dim;
@@ -677,7 +684,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
         const flushFence = () => {
           if (!fence) return;
-          const h = Math.max(2, fence.y1 - fence.y0);
+          const h = Math.max(MIN_OBJECT_H, fence.y1 - fence.y0);
           if (fence.mermaid && fence.pict) {
             // Diagram pictogram: three linked boxes, no border (operator
             // aesthetic ruling). Degrades to one centered box when the
@@ -718,7 +725,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
         const flushTable = () => {
           if (!table) return;
-          const h = Math.max(2, table.y1 - table.y0);
+          const h = Math.max(MIN_OBJECT_H, table.y1 - table.y0);
           ctx.fillStyle = textColor;
           ctx.strokeStyle = textColor;
           ctx.lineWidth = 1;
@@ -844,19 +851,28 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             continue;
           }
 
-          if (/^\s*\|/.test(text) && usePictogram) {
-            if (!table) {
-              // Column count from the header row: split on pipes, drop the
-              // empty edge cells a leading/trailing pipe produces.
-              const cells = text.split('|');
-              if (cells.length && cells[0].trim() === '') cells.shift();
-              if (cells.length && cells[cells.length - 1].trim() === '') cells.pop();
-              table = { y0: yTop, y1: yBot, tops: [], nCols: Math.max(1, cells.length), rows: 0 };
+          if (/^\s*\|/.test(text)) {
+            // Decided ONCE, at the first row, then held for the whole table.
+            // Per-row deciding is what rendered tables half-and-half: in live
+            // preview only the FIRST row carries the rendered widget's height,
+            // so it opened a grid while every following row failed the test,
+            // flushed that one-row grid and drew itself as characters.
+            if (table || usePictogram) {
+              if (!table) {
+                // Column count from the header row: split on pipes, drop the
+                // empty edge cells a leading/trailing pipe produces.
+                const cells = text.split('|');
+                if (cells.length && cells[0].trim() === '') cells.shift();
+                if (cells.length && cells[cells.length - 1].trim() === '') cells.pop();
+                table = { y0: yTop, y1: yBot, tops: [], nCols: Math.max(1, cells.length), rows: 0 };
+              }
+              table.y1 = Math.max(table.y1, yBot);
+              table.tops.push(yTop);
+              table.rows++;
+              continue;
             }
-            table.y1 = Math.max(table.y1, yBot);
-            table.tops.push(yTop);
-            table.rows++;
-            continue;
+            // Otherwise this is raw source (edit mode) — fall through and draw
+            // the row's characters like any other line.
           }
           flushTable();
 
@@ -869,7 +885,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // starts-with: images commonly sit mid-line after a label, and
           // the inline widget still owns the block's height.
           if (/!\[[^\]]*\]\(/.test(text)) {
-            const h = Math.max(2, yBot - yTop);
+            const h = Math.max(MIN_OBJECT_H, yBot - yTop);
             ctx.fillStyle = textColor;
             ctx.globalAlpha = 0.06 * dim;
             ctx.fillRect(left, yTop, drawable, h);
