@@ -20,7 +20,7 @@ import { locateTableCell, escapeCell } from '../../lib/markdown-table-edit';
 import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
 import {
   pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender, mermaidCacheKey,
-  estimateMermaidHeight, recordMermaidHeight, prewarmMermaid,
+  knownMermaidHeight, recordMermaidHeight, prewarmMermaid,
 } from '../../lib/mermaid-render';
 import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/pan-zoom';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
@@ -1495,10 +1495,11 @@ class MermaidWidget extends WidgetType {
   eq(other: MermaidWidget) { return other.code === this.code && other.mermaidTheme === this.mermaidTheme; }
   /** What CodeMirror uses for this block until the widget is built and measured
    *  — and CM only builds DOM near the viewport, so for most of a document this
-   *  IS the height. The default is the block's line count, which reads a
-   *  ten-line flowchart as ten lines tall instead of a few hundred pixels, and
-   *  everything derived from the height map inherits that error. */
-  get estimatedHeight() { return estimateMermaidHeight(this.mermaidTheme, this.code); }
+   *  IS the height. Answered only from a rendered fact; -1 means "unknown", the
+   *  WidgetType default, which leaves CM on its own model rather than on a
+   *  guess of ours that could be wrong by hundreds of pixels in either
+   *  direction. The prewarm converts unknowns into facts in the background. */
+  get estimatedHeight() { return knownMermaidHeight(this.mermaidTheme, this.code) ?? -1; }
   toDOM(view: EditorView) {
     // Outer wrapper is what CM measures — it carries the vertical spacing as padding so
     // the height map (and thus the gutters) counts it (see .cm-lp-mermaid-wrap). The inner
@@ -1670,12 +1671,13 @@ const NL = '\n';
 
 const mermaidPrewarm = ViewPlugin.fromClass(class {
   timer = 0;
+  settleTimer = 0;
   requested = new Set<string>();
   view: EditorView;
 
   constructor(view: EditorView) { this.view = view; this.schedule(); }
   update(u: ViewUpdate) { if (u.docChanged) this.schedule(); }
-  destroy() { window.clearTimeout(this.timer); }
+  destroy() { window.clearTimeout(this.timer); window.clearTimeout(this.settleTimer); }
 
   schedule() {
     window.clearTimeout(this.timer);
@@ -1706,6 +1708,15 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
     return blocks;
   }
 
+  /** A prewarmed diagram's height only becomes VISIBLE to CodeMirror when the
+   *  decoration is rebuilt and estimatedHeight is read again. An empty
+   *  transaction is enough to trigger that, and is coalesced so a burst of
+   *  completing renders costs one rebuild rather than one each. */
+  settled() {
+    window.clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => this.view.dispatch({}), 120);
+  }
+
   run() {
     const bucket = pickMermaidTheme(useAppStore.getState().theme);
     const pending = this.collect()
@@ -1714,7 +1725,7 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
     for (const code of pending.slice(0, PREWARM_PER_PASS)) {
       this.requested.add(mermaidCacheKey(bucket, code));
     }
-    prewarmMermaid(bucket, pending, PREWARM_PER_PASS);
+    prewarmMermaid(bucket, pending, PREWARM_PER_PASS, () => this.settled());
     // More diagrams than one pass takes — continue on the next idle slice.
     if (pending.length > PREWARM_PER_PASS) this.schedule();
   }

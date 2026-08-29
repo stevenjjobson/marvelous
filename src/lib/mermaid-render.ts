@@ -104,10 +104,10 @@ export function queueMermaidRender(bucket: MermaidBucket, code: string): Promise
 // derived from the height map is wrong by that difference until you scroll to
 // it: the scrollbar, the gutter, and the minimap's picture of the document.
 //
-// Three sources, best first: a height actually measured after a render; the
-// intrinsic height of a cached SVG; a guess from the source. The first two are
-// facts, and the background prewarm below exists to turn the third into the
-// second before anyone scrolls there.
+// Two sources, both FACTS: a height measured after a render, and the intrinsic
+// height of a cached SVG. There is deliberately no third, guessing tier — see
+// knownMermaidHeight. The background prewarm below is what turns an unknown
+// into a fact, by rendering the diagram before anyone scrolls to it.
 const heightCache = new Map<string, number>();
 
 /** Record a REAL measured height. Called after a render lands and the browser
@@ -125,42 +125,50 @@ function svgIntrinsicHeight(svg: string): number | null {
   return Number.isFinite(h) && h > 0 ? h : null;
 }
 
-/** Best available height for a diagram that may never have been on screen.
- *  Never returns 0 — an unknown diagram is better over-estimated than treated
- *  as a couple of text lines. */
-export function estimateMermaidHeight(bucket: MermaidBucket, code: string): number {
-  const measured = heightCache.get(mermaidCacheKey(bucket, code));
+/** A KNOWN height, or null. Deliberately never a guess.
+ *
+ *  A wrong estimate is worse than none. CodeMirror decides what to BUILD from
+ *  the height map, so over-estimating pushes its idea of the viewport away from
+ *  the real one, and blocks that are actually on screen can go unbuilt —
+ *  reserved blank space where a diagram should be, until an interaction forces
+ *  the issue. An honest "unknown" leaves CM on its own conservative model,
+ *  which is wrong by less and wrong in a direction it already handles. The
+ *  background prewarm is what turns unknowns into facts; guessing was never
+ *  the mechanism that helped. */
+export function knownMermaidHeight(bucket: MermaidBucket, code: string): number | null {
+  const key = mermaidCacheKey(bucket, code);
+  const measured = heightCache.get(key);
   if (measured) return Math.round(measured);
 
-  const svg = svgCache.get(mermaidCacheKey(bucket, code));
+  const svg = svgCache.get(key);
   if (svg) {
     const intrinsic = svgIntrinsicHeight(svg);
-    // Clamped: a very tall diagram scaled down to the pane's width would not
-    // occupy its intrinsic height, and over-guessing by a screenful is worse
-    // than under-guessing by a little.
+    // Clamped: a tall diagram scaled down to the pane's width does not occupy
+    // its intrinsic height, and over-guessing is the failure mode that hurts.
     if (intrinsic) return Math.round(Math.min(intrinsic, 640));
   }
-
-  // Nothing rendered yet. Node-ish lines are the only signal in the source.
-  let lines = 1;
-  for (let i = code.indexOf('\n'); i !== -1; i = code.indexOf('\n', i + 1)) lines++;
-  return Math.min(560, Math.max(140, lines * 26));
+  return null;
 }
 
 /** Render every diagram in `blocks` that is not already cached, on the shared
  *  queue, so heights are known BEFORE the reader scrolls to them. Bounded per
  *  call: a document full of diagrams should warm progressively across idle
  *  slices rather than seize the renderer in one go. */
-export function prewarmMermaid(bucket: MermaidBucket, blocks: string[], max = 4): number {
+export function prewarmMermaid(
+  bucket: MermaidBucket,
+  blocks: string[],
+  max = 4,
+  onRendered?: () => void,
+): number {
   let started = 0;
   for (const code of blocks) {
     if (started >= max) break;
     if (svgCache.has(mermaidCacheKey(bucket, code))) continue;
     started++;
-    // Fire and forget: queueMermaidRender caches on success and swallows
-    // failures into the chain, and a diagram that will not render simply keeps
-    // the source-derived estimate.
-    void queueMermaidRender(bucket, code).catch(() => {});
+    // queueMermaidRender caches on success and swallows failures into the
+    // chain; a diagram that will not render simply stays unknown. onRendered
+    // lets the caller act on a height that has just become knowable.
+    void queueMermaidRender(bucket, code).then(() => onRendered?.(), () => {});
   }
   return started;
 }
