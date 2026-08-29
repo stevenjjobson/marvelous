@@ -6,6 +6,7 @@ import { useState, useRef, useEffect, Fragment } from 'react';
 import { useEditorStore, editorLanguageForPath, modeDisabledFor } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { MINIMAP_CLEARANCE_PX } from './minimap';
 import { FONT_OPTIONS } from '../../lib/fonts';
 import { persistConfigPatch } from '../../lib/config';
 import type { EditorMode } from '../../lib/types';
@@ -142,8 +143,19 @@ export function EditorToolbar({
   // Git surfaces (history toggle) exist only when the workspace is a repo.
   const gitAvailable = useWorkspaceStore((s) => s.workspace?.git != null);
 
+  // Clear the minimap column: in the modes where a full-width editor puts a
+  // minimap at the pane's right edge (edit, live, and the diff view's right
+  // pane), the floating toolbar shifts left of it instead of overlaying.
+  // Preview/split keep the right-2 position — no minimap under the toolbar
+  // there. The offset derives from the minimap's own exported clearance so
+  // the two can't drift apart.
+  const clearMinimap = minimapEnabled && (isDiffMode || editorMode === 'edit' || editorMode === 'live');
+
   return (
-    <div className="absolute top-2 right-2 z-10 flex items-center gap-0.5 bg-[var(--color-bg-secondary)]/90 backdrop-blur-sm border border-[var(--color-border)] rounded-[var(--radius-md)] p-0.5">
+    <div
+      className="absolute top-2 z-10 flex items-center gap-0.5 bg-[var(--color-bg-secondary)]/90 backdrop-blur-sm border border-[var(--color-border)] rounded-[var(--radius-md)] p-0.5"
+      style={{ right: clearMinimap ? MINIMAP_CLEARANCE_PX : 8 }}
+    >
       {isDiffMode ? (
         <>
           <span className="px-1.5 py-0.5 text-[9px] text-[var(--color-text-secondary)] truncate max-w-[300px]">

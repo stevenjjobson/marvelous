@@ -21,6 +21,11 @@ import { diffLinesField } from './diffField';
  */
 
 const WIDTH = 84;
+/** Horizontal room the minimap column occupies at a pane's right edge
+ *  (panel + reserved padding gap). Exported so chrome that must CLEAR the
+ *  minimap (the floating editor toolbar) derives from the same fact instead
+ *  of hardcoding a twin. */
+export const MINIMAP_CLEARANCE_PX = WIDTH + 12;
 const GUTTER_W = 4;
 const MAX_SCALE = 0.25; // tiny docs: don't blow bars up past 1/4 of real size
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
@@ -45,7 +50,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
   // padding survives only on quiet views (it held in the static diff panes
   // and was wiped in live/edit). contentAttributes merges persistently.
   const reserveWidth = EditorView.contentAttributes.of({
-    style: `padding-right: ${WIDTH + 12}px`,
+    style: `padding-right: ${MINIMAP_CLEARANCE_PX}px`,
   });
 
   const plugin = ViewPlugin.fromClass(
