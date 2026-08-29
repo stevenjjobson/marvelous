@@ -849,19 +849,24 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // full block height, and at ~1.25px wide that is a vertical smear
           // whose neighbours fuse into a bar.
           //
-          // Row count takes the LARGER of what the block height suggests and
-          // what the text needs at COLS columns. Height alone is not
-          // trustworthy — CodeMirror measures line heights only inside the
-          // rendered viewport, so an off-screen wrapped paragraph reports a
-          // one-row estimate, and dealing its 300 characters onto one row runs
-          // them past the panel edge. Length bounds the extent regardless.
+          // Row count is the SMALLER of what the block height holds at natural
+          // pitch and what the text needs at COLS columns. Off-screen,
+          // CodeMirror only estimates line heights, and a wrapped paragraph's
+          // estimate can be a single line — dealing its four rows of text into
+          // that height compressed them into an overlapping smear that visibly
+          // re-rendered the moment scrolling brought the real measurement in.
+          // Truncating is the honest degradation: a clipped silhouette at
+          // legible pitch, which expands to the full text when the block is
+          // actually measured. (Horizontal overflow needs no guard here —
+          // drawChars clips every row at COLS itself.)
           if (perChar) {
             ctx.imageSmoothingEnabled = true;
             const rowH = Math.max(1, lineH * k);
-            const rows = Math.max(1, Math.min(MAX_WRAP_ROWS, Math.max(
-              Math.round(h / rowH),
+            const rows = Math.max(1, Math.min(
+              MAX_WRAP_ROWS,
+              Math.max(1, Math.round(h / rowH)),
               Math.ceil((text.length - startChar) / COLS),
-            )));
+            ));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
             const cellH = Math.max(1, step * 0.95);
