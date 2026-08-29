@@ -16,6 +16,10 @@ import { persistConfigPatch } from '../../lib/config';
 import { THEMES } from '../../lib/themes';
 import type { ThemeName } from '../../lib/types';
 
+// Thousands stay exact; past 10k the status bar has no room for six digits of
+// a number that is an estimate anyway.
+const compact = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : n.toLocaleString());
+
 // Keyboard-shortcuts reference — status-bar far right, opens upward.
 // Lists only shortcuts that actually exist; extend alongside new bindings.
 const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
@@ -34,6 +38,12 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[
       { keys: ['Ctrl', 'Z'], label: 'Undo' },
       { keys: ['Ctrl', 'Y'], label: 'Redo' },
       { keys: ['[', '['], label: 'Link to another note (autocomplete)' },
+    ],
+  },
+  {
+    title: 'View',
+    rows: [
+      { keys: ['Ctrl', 'L'], label: 'Cycle gutter columns — numbers, warnings, headers' },
     ],
   },
   {
@@ -134,6 +144,32 @@ export function StatusBar() {
     for (let i = active.content.indexOf('\n'); i !== -1; i = active.content.indexOf('\n', i + 1)) n++;
     return n;
   }, [active?.content]);
+  // Characters and an ESTIMATED token count, in one pass over the doc (same
+  // per-keystroke cost posture as lineCount above, gated by useMemo).
+  //
+  // The token figure is deliberately an estimate, always rendered with a "~":
+  // an exact count needs the target model's own BPE vocabulary, and Marvelous
+  // ships no tokenizer. It blends the two standard approximations — ~4 chars
+  // per token and ~0.75 words per token — by taking the larger, which tracks
+  // real BPE counts better than either alone across prose and markdown
+  // (code and tables are denser, so chars/4 dominates there; flowing prose
+  // lands on the word ratio).
+  const { charCount, tokenEstimate } = useMemo(() => {
+    if (!active) return { charCount: 0, tokenEstimate: 0 };
+    const text = active.content;
+    let words = 0;
+    let inWord = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      const space = c === 32 || c === 10 || c === 9 || c === 13;
+      if (space) inWord = false;
+      else if (!inWord) { words++; inWord = true; }
+    }
+    return {
+      charCount: text.length,
+      tokenEstimate: Math.max(Math.round(text.length / 4), Math.round(words / 0.75)),
+    };
+  }, [active?.content]);
   const label = useMemo(
     () => (active && !active.viewerKind ? languageLabel(active.path) : null),
     [active?.path, active?.viewerKind],
@@ -145,9 +181,23 @@ export function StatusBar() {
         <button
           onClick={toggleSidebar}
           title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-          className="p-0.5 rounded-[var(--radius-sm)] shrink-0 hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
+          className="h-full -ml-1 pr-1 flex items-start shrink-0 group cursor-pointer"
         >
-          {sidebarCollapsed ? <PanelLeftOpen size={12} /> : <PanelLeftClose size={12} />}
+          {/* Mirror of the titlebar's repo-bar tab, flipped: the sidebar sits
+              ABOVE the status bar, so this docks to the bar's TOP edge —
+              rounded bottom corners, no top border, nudged up a pixel to cover
+              the status-bar rule and merge into the panel above. Collapsed, it
+              undocks into a free-floating outlined chip. */}
+          <span
+            className={`flex items-center justify-center w-[24px] h-[18px] border border-[var(--color-border)] transition-colors group-hover:bg-[var(--color-bg-hover)]
+              ${sidebarCollapsed
+                ? 'mt-[3px] rounded-[var(--radius-sm)] bg-transparent text-[var(--color-text-muted)] group-hover:text-[var(--color-text-primary)]'
+                // Accent border, matching the sidebar's own accent outline.
+                : 'relative z-10 -mt-px rounded-b-[var(--radius-sm)] border-t-0 border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+              }`}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={12} /> : <PanelLeftClose size={12} />}
+          </span>
         </button>
       )}
       {active ? (
@@ -161,7 +211,11 @@ export function StatusBar() {
           ) : (
             <>
               <span className="shrink-0">{label}</span>
-              <span className="shrink-0">{lineCount} lines</span>
+              <span className="shrink-0">{lineCount.toLocaleString()} lines</span>
+              <span className="shrink-0">{charCount.toLocaleString()} chars</span>
+              <span className="shrink-0" title="Estimated — Marvelous ships no tokenizer, so this approximates rather than counts">
+                ~{compact(tokenEstimate)} tokens
+              </span>
             </>
           )}
         </>
