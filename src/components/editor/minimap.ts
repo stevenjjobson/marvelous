@@ -79,7 +79,18 @@ const TOKEN_KEYS = tagHighlighter([
  *  screen, so without this the colored region would stop wherever the user has
  *  scrolled. Bounded and fail-soft: whatever is parsed gets colored, the rest
  *  falls back to the flat prose fill, and successive repaints advance it. */
-const PARSE_BUDGET_MS = 25;
+const PARSE_BUDGET_MS = 8;
+
+/** Idle-time continuation for an incomplete parse. requestIdleCallback runs
+ *  only when the main thread is otherwise free, so the frontier advances
+ *  between interactions instead of competing with them; the timeout fallback
+ *  keeps Safari converging too. */
+function whenIdle(fn: () => void): number {
+  const ric = (window as unknown as {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  }).requestIdleCallback;
+  return ric ? ric(fn, { timeout: 500 }) : window.setTimeout(fn, 60);
+}
 
 /** Above this, syntax coloring is skipped and the flat prose fill stands.
  *  Two reasons, and the visual one binds first: past roughly a thousand lines
@@ -226,6 +237,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
       /** How far the parser had reached at the last repaint, so an incomplete
        *  parse can be nudged forward without spinning when it cannot advance. */
       parsedTo = -1;
+      idleTimer = 0;
       themeObserver: MutationObserver;
       drag: { grabOffset: number } | null = null;
       view: EditorView;
@@ -256,6 +268,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           attributeFilter: ['data-theme'],
         });
         this.scheduleBars(false);
+        // Line heights are not measured yet when the plugin is constructed, so
+        // that first draw runs on estimates — which is why the per-character
+        // modes only looked right after some later re-render. Redraw once
+        // CodeMirror's measure phase has real geometry.
+        view.requestMeasure({ read: () => null, write: () => this.scheduleBars(false) });
       }
 
       update(u: ViewUpdate) {
@@ -410,14 +427,17 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               const color = tokenColor[cls];
               if (color) spans.push({ from, to, color });
             });
-            // One budget rarely reaches the end of a long document, and once
-            // the view goes idle nothing else triggers a repaint — so color
-            // would simply stop partway down and stay there. Re-arm while the
-            // frontier is still advancing; the strict comparison is what stops
-            // this when the parser can make no further progress.
+            // One frame-sized budget will not reach the end of a long
+            // document, and once the view goes idle nothing else triggers a
+            // repaint — so color would stop partway down and stay there. The
+            // continuation runs on IDLE rather than on the typing debounce, so
+            // the panel fills in progressively without ever competing with the
+            // editor for a frame. The strict comparison stops it when the
+            // parser can make no further progress.
             if (tree.length < doc.length && tree.length > this.parsedTo) {
               this.parsedTo = tree.length;
-              this.scheduleBars(true);
+              window.clearTimeout(this.idleTimer);
+              this.idleTimer = whenIdle(() => this.scheduleBars(false));
             }
           } catch {
             // Fail-soft: an unparsed doc simply draws uncolored.
@@ -515,7 +535,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // ruled code block; tables → grid (row separators + column rules
         // from the header row's pipes).
         let inFence = false;
-        let fence: { y0: number; y1: number; mermaid: boolean } | null = null;
+        let fence: { y0: number; y1: number; mermaid: boolean; pict: boolean } | null = null;
         let table: { y0: number; y1: number; tops: number[]; nCols: number; rows: number } | null = null;
         let inFrontmatter = false;
         let inMath = false;
@@ -658,7 +678,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const flushFence = () => {
           if (!fence) return;
           const h = Math.max(2, fence.y1 - fence.y0);
-          if (fence.mermaid && pictograms) {
+          if (fence.mermaid && fence.pict) {
             // Diagram pictogram: three linked boxes, no border (operator
             // aesthetic ruling). Degrades to one centered box when the
             // object is too short for three.
@@ -752,15 +772,28 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const yTop = block.top * k;
           const yBot = (block.top + block.height) * k;
           const blockH = Math.max(1, block.height * k - (perChar ? 0.15 : 0.4));
+          // A block far taller than its text needs is a RENDERED WIDGET — a
+          // live-mode table, mermaid diagram or math block. Its source lines
+          // are hidden, so drawing characters would paint text the reader
+          // cannot see, into space the widget actually occupies; the pictogram
+          // is the honest representation there. Raw source (edit mode) has a
+          // block height of about one line, and there the text IS what is on
+          // screen, so glyph mode draws it.
+          const widgetBlock = block.height > lineH * 1.6 && text.length <= COLS;
+          const usePictogram = pictograms || widgetBlock;
 
           if (fenced) {
             flushTable();
             if (!fence) {
-              fence = { y0: yTop, y1: yBot, mermaid: /^\s*(```|~~~)\s*mermaid/i.test(text) };
+              fence = {
+                y0: yTop, y1: yBot,
+                mermaid: /^\s*(```|~~~)\s*mermaid/i.test(text),
+                pict: usePictogram,
+              };
             } else {
               fence.y1 = Math.max(fence.y1, yBot);
             }
-            if ((!fence.mermaid || !pictograms) && text.length > 0) {
+            if ((!fence.mermaid || !fence.pict) && text.length > 0) {
               // Code text as bars in the syntax tint (code doesn't wrap).
               ctx.fillStyle = codeColor;
               ctx.globalAlpha = 0.5 * dim;
@@ -793,7 +826,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
 
           // Math blocks ($$ … $$): grouped object like mermaid. A
           // single-line $$…$$ is its own object.
-          if (/^\s*\$\$/.test(text) && pictograms) {
+          if (/^\s*\$\$/.test(text) && usePictogram) {
             flushTable();
             if (!inMath) {
               math = { y0: yTop, y1: yBot };
@@ -806,12 +839,12 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             }
             continue;
           }
-          if (inMath && math && pictograms) {
+          if (inMath && math) {
             math.y1 = Math.max(math.y1, yBot);
             continue;
           }
 
-          if (/^\s*\|/.test(text) && pictograms) {
+          if (/^\s*\|/.test(text) && usePictogram) {
             if (!table) {
               // Column count from the header row: split on pipes, drop the
               // empty edge cells a leading/trailing pipe produces.
@@ -1028,6 +1061,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         cancelAnimationFrame(this.rafBars);
         cancelAnimationFrame(this.rafOverlay);
         window.clearTimeout(this.typingTimer);
+        // The parse continuation is scheduled against the window, so without
+        // this it would fire into a torn-down view after a mode switch.
+        window.clearTimeout(this.idleTimer);
+        (window as unknown as { cancelIdleCallback?: (h: number) => void })
+          .cancelIdleCallback?.(this.idleTimer);
         this.themeObserver.disconnect();
         this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
         this.panel.removeEventListener('mousedown', this.onMouseDown);
