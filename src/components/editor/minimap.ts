@@ -628,31 +628,24 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const H = Math.max(this.panel.clientHeight, 1);
         const { scrollDOM } = this.view;
         const doc = this.view.state.doc;
+        // Fixed-height overlay. Under fixed density the viewport covers a
+        // constant panel span by construction (clientHeight at rowPx per
+        // line), so a varying box would only be reporting where this layout
+        // model and CodeMirror's disagree — noise, not information, and it
+        // read as the overlay "breathing" whenever an object crossed the
+        // viewport edge. Only the TOP edge tracks the document: interpolated
+        // within the top visible line so motion stays smooth through objects.
         let oTop = 0;
-        let oBot = lay.totalH;
         try {
           const tb = this.view.lineBlockAtHeight(scrollDOM.scrollTop);
-          const bb = this.view.lineBlockAtHeight(scrollDOM.scrollTop + scrollDOM.clientHeight);
           const lTop = doc.lineAt(Math.min(tb.from, doc.length)).number;
-          const lBot = Math.min(doc.lines, doc.lineAt(Math.min(bb.from, doc.length)).number);
-          // The overlay's edges interpolate WITHIN the edge lines rather than
-          // snapping to whole ones. An object is a single "line" carrying a
-          // large panel height, so whole-line snapping stretched the overlay by
-          // the object's entire height the moment its first pixel entered the
-          // editor viewport, and held it stretched until the object left.
-          // CodeMirror knows what fraction of the edge block is scrolled past;
-          // mapping that fraction into our layout keeps the overlay's growth
-          // through an object proportional to how much of it is on screen.
           const fTop = tb.height > 0
             ? Math.min(1, Math.max(0, (scrollDOM.scrollTop - tb.top) / tb.height)) : 0;
-          const fBot = bb.height > 0
-            ? Math.min(1, Math.max(0, (scrollDOM.scrollTop + scrollDOM.clientHeight - bb.top) / bb.height)) : 1;
           const spanTop = (lay.top[lTop + 1] ?? lay.totalH) - (lay.top[lTop] ?? 0);
-          const spanBot = (lay.top[lBot + 1] ?? lay.totalH) - (lay.top[lBot] ?? 0);
           oTop = (lay.top[lTop] ?? 0) + fTop * spanTop;
-          oBot = (lay.top[lBot] ?? 0) + fBot * spanBot;
-        } catch { /* fail-soft: whole-doc overlay */ }
-        const oH = Math.max(8, oBot - oTop);
+        } catch { /* fail-soft: overlay pinned to top */ }
+        const lineHpx = Math.max(this.view.defaultLineHeight, 1);
+        const oH = Math.max(12, Math.min(H, scrollDOM.clientHeight * (lay.rowPx / lineHpx)));
         if (lay.totalH <= H) return { origin: 0, overlayTop: oTop, overlayH: oH };
         const max = scrollDOM.scrollHeight - scrollDOM.clientHeight;
         const frac = max > 0 ? Math.min(1, Math.max(0, scrollDOM.scrollTop / max)) : 0;
