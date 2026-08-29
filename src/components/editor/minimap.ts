@@ -638,11 +638,21 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         let oTop = 0;
         try {
           const tb = this.view.lineBlockAtHeight(scrollDOM.scrollTop);
-          const lTop = doc.lineAt(Math.min(tb.from, doc.length)).number;
+          // Interpolate across the block's FULL line range, not just its first
+          // line. A rendered table is one CodeMirror block spanning all its
+          // rows, while this layout distributes the table's height across
+          // those rows (the grid's row rules need the per-line tops) — so a
+          // first-line-only mapping crawled through a fraction of the table
+          // and then jumped when the block scrolled past. For ordinary
+          // one-line blocks lEnd === lStart and this reduces to the same
+          // arithmetic as before. Mermaid never showed it because its whole
+          // height sits on the opening line.
+          const lStart = doc.lineAt(Math.min(tb.from, doc.length)).number;
+          const lEnd = Math.min(doc.lines, doc.lineAt(Math.min(tb.to, doc.length)).number);
           const fTop = tb.height > 0
             ? Math.min(1, Math.max(0, (scrollDOM.scrollTop - tb.top) / tb.height)) : 0;
-          const spanTop = (lay.top[lTop + 1] ?? lay.totalH) - (lay.top[lTop] ?? 0);
-          oTop = (lay.top[lTop] ?? 0) + fTop * spanTop;
+          const spanTop = (lay.top[lEnd + 1] ?? lay.totalH) - (lay.top[lStart] ?? 0);
+          oTop = (lay.top[lStart] ?? 0) + fTop * spanTop;
         } catch { /* fail-soft: overlay pinned to top */ }
         const lineHpx = Math.max(this.view.defaultLineHeight, 1);
         const oH = Math.max(12, Math.min(H, scrollDOM.clientHeight * (lay.rowPx / lineHpx)));
