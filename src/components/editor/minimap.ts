@@ -759,6 +759,11 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // colour and wrapped body text drew at the raw 0.3 prose alpha,
           // washing every token colour out to grey.
           const priorAlpha = ctx.globalAlpha;
+          // fillStyle is restored too: this function assigns a per-character
+          // token colour, and leaving the last one behind let a single inline
+          // `code` span become the fallback colour for everything drawn after
+          // it — the rest of the paragraph taking the mono tint.
+          const priorFill = ctx.fillStyle;
           ctx.globalAlpha = Math.min(1, priorAlpha * 2.2);
           const glyphs = useGlyphs && h >= GLYPH_MIN_H;
           const markW = Math.max(0.7, charW - Math.min(0.35, charW * 0.3));
@@ -785,6 +790,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             }
           }
           ctx.globalAlpha = priorAlpha;
+          ctx.fillStyle = priorFill;
         };
 
         const drawRuns = (text: string, startChar: number, y: number, h: number) => {
@@ -1235,6 +1241,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           const rowH = blockH / rows;
           const gap = rowH > 1.6 ? 0.5 : 0; // tiny scales degrade gracefully
           const firstRowCols = 110 - indentCols;
+          // Captured before the loop: read inside it, this would pick up
+          // whatever colour the previous row's last character happened to set.
+          const rowFallback = ctx.fillStyle as string;
           for (let r = 0; r < rows; r++) {
             const y = yTop + r * rowH;
             const h = Math.max(0.8, rowH - gap);
@@ -1254,7 +1263,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               const start = Math.max(indent, scanFrom);
               const from = r === 0 ? start : start + firstRowCols + (r - 1) * 110;
               drawChars(text, from, Math.min(text.length, from + wCols), xCols, y, h,
-                ctx.fillStyle as string);
+                rowFallback);
               continue;
             }
             ctx.fillRect(left + xCols * charW, y, wCols * charW, h);
