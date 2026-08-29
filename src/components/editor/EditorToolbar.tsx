@@ -1,6 +1,6 @@
 import {
   Code, BookOpen, Columns2, Eye, GitBranch, Link, Map, X,
-  Save, FileDown, ListTree, Type, Check, RotateCcw,
+  Save, FileDown, ListTree, Type, Check, RotateCcw, ChevronDown,
 } from 'lucide-react';
 import { useState, useRef, useEffect, Fragment } from 'react';
 import { useEditorStore, editorLanguageForPath, modeDisabledFor } from '../../stores/editorStore';
@@ -99,11 +99,11 @@ export interface EditorToolbarProps {
   onSaveAs: () => void;
 }
 
-// Live leads (the flagship mode), separated from the utility modes.
-// `divider` renders a separator BEFORE that entry.
-const modes: { mode: EditorMode; icon: typeof Code; label: string; divider?: boolean }[] = [
-  { mode: 'live', icon: BookOpen, label: 'Live preview' },
-  { mode: 'edit', icon: Code, label: 'Edit', divider: true },
+// Mode controls: Live keeps its own slot (the flagship mode); Edit is the
+// face of a split-button whose chevron dropdown carries the two markdown-only
+// render modes. Full selection state stays visible — the face highlights for
+// edit, the chevron takes the active tint when a dropdown mode is current.
+const DROPDOWN_MODES: { mode: EditorMode; icon: typeof Code; label: string }[] = [
   { mode: 'split', icon: Columns2, label: 'Split' },
   { mode: 'preview', icon: Eye, label: 'Preview' },
 ];
@@ -142,6 +142,26 @@ export function EditorToolbar({
   const isDiffMode = compareState !== null;
   // Git surfaces (history toggle) exist only when the workspace is a repo.
   const gitAvailable = useWorkspaceStore((s) => s.workspace?.git != null);
+
+  // Consolidated view picker (Split/Preview behind the chevron). Same
+  // outside-click/Escape close pattern as FontMenu above.
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModeMenuOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [modeMenuOpen]);
 
   // Clear the minimap column: in the modes where a full-width editor puts a
   // minimap at the pane's right edge (edit, live, and the diff view's right
@@ -214,28 +234,81 @@ export function EditorToolbar({
         </>
       ) : (
         <>
-          {modes.map(({ mode, icon: Icon, label, divider }) => {
-            const disabled = modeDisabledFor(docLanguage, mode);
-            return (
-              <Fragment key={mode}>
-              {divider && <div className="w-px h-3 bg-[var(--color-border)]" />}
-              <button
-                title={disabled ? `${label} — markdown only` : label}
-                disabled={disabled}
-                onClick={() => setEditorMode(mode)}
-                className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors
-                  ${disabled
-                    ? 'text-[var(--color-text-muted)] opacity-40 cursor-not-allowed'
-                    : editorMode === mode
-                      ? 'bg-[var(--color-bg-active)] text-[var(--color-text-primary)] cursor-pointer'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] cursor-pointer'
-                  }`}
-              >
-                <Icon size={12} />
-              </button>
-              </Fragment>
-            );
-          })}
+          {/* Live view — its own slot, left of the consolidated picker. */}
+          <button
+            title={modeDisabledFor(docLanguage, 'live') ? 'Live preview — markdown only' : 'Live preview'}
+            disabled={modeDisabledFor(docLanguage, 'live')}
+            onClick={() => setEditorMode('live')}
+            className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors
+              ${modeDisabledFor(docLanguage, 'live')
+                ? 'text-[var(--color-text-muted)] opacity-40 cursor-not-allowed'
+                : editorMode === 'live'
+                  ? 'bg-[var(--color-bg-active)] text-[var(--color-text-primary)] cursor-pointer'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] cursor-pointer'
+              }`}
+          >
+            <BookOpen size={12} />
+          </button>
+          {/* Consolidated picker: Edit is the clickable face; Split/Preview
+              live on the chevron dropdown. The chevron carries the active
+              tint while a dropdown mode is current, so state never hides. */}
+          <div ref={modeMenuRef} className="relative flex items-center">
+            <button
+              title="Edit"
+              onClick={() => setEditorMode('edit')}
+              className={`flex items-center pl-1.5 pr-0.5 py-1 rounded-l-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer
+                ${editorMode === 'edit'
+                  ? 'bg-[var(--color-bg-active)] text-[var(--color-text-primary)]'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+                }`}
+            >
+              <Code size={12} />
+            </button>
+            <button
+              title={
+                editorMode === 'split' ? 'View: Split'
+                : editorMode === 'preview' ? 'View: Preview'
+                : 'More views'
+              }
+              onClick={() => setModeMenuOpen((o) => !o)}
+              className={`flex items-center pr-1 pl-0.5 py-1 rounded-r-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer
+                ${modeMenuOpen || editorMode === 'split' || editorMode === 'preview'
+                  ? 'bg-[var(--color-bg-active)] text-[var(--color-accent)]'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+                }`}
+            >
+              <ChevronDown size={10} />
+            </button>
+            {modeMenuOpen && (
+              <div className="absolute top-full right-0 mt-1 z-20 min-w-[130px] bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
+                {DROPDOWN_MODES.map(({ mode, icon: Icon, label }) => {
+                  const disabled = modeDisabledFor(docLanguage, mode);
+                  const active = editorMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      title={disabled ? `${label} — markdown only` : label}
+                      disabled={disabled}
+                      onClick={() => {
+                        setEditorMode(mode);
+                        setModeMenuOpen(false);
+                      }}
+                      className={`flex items-center w-full text-left px-2.5 py-1 text-[11px] gap-2
+                        ${disabled
+                          ? 'text-[var(--color-text-muted)] opacity-40 cursor-not-allowed'
+                          : active
+                            ? 'text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)] cursor-pointer'
+                            : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer'
+                        }`}
+                    >
+                      <Icon size={11} />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div className="w-px h-3 bg-[var(--color-border)]" />
           <FontMenu />
           <button
