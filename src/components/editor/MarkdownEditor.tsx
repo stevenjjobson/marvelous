@@ -22,6 +22,7 @@ import {
   pickMermaidTheme, getCachedMermaidSvg, queueMermaidRender, mermaidCacheKey,
   knownMermaidHeight, recordMermaidHeight, prewarmMermaid,
 } from '../../lib/mermaid-render';
+import { recordWidgetHeight, knownWidgetHeight } from '../../lib/widget-heights';
 import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/pan-zoom';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
@@ -966,7 +967,12 @@ class ImageWidget extends WidgetType {
   alt: string;
   constructor(url: string, alt: string) { super(); this.url = url; this.alt = alt; }
   eq(other: ImageWidget) { return other.url === this.url && other.alt === this.alt; }
-  toDOM() {
+  /** An image is ONE source line, so CodeMirror's line-count fallback reads it
+   *  as a single line tall where it renders hundreds of pixels — the largest
+   *  single height error a document can carry. Reported once measured. */
+  get key() { return `img|${this.url}`; }
+  get estimatedHeight() { return knownWidgetHeight(this.key) ?? -1; }
+  toDOM(view: EditorView) {
     const img = document.createElement('img');
     img.className = 'cm-lp-img';
     img.alt = this.alt;
@@ -980,6 +986,17 @@ class ImageWidget extends WidgetType {
       img.replaceWith(span);
     };
     img.onerror = () => fallback();
+    // Decoding is async, so the height at mount is zero and the real one
+    // arrives later. Nothing re-measures on its own — the same gap mermaid had
+    // — so the height map keeps the placeholder height and the gutter,
+    // scrollbar and minimap all stay wrong until an unrelated edit forces a
+    // re-measure. Bank it for every later mount at the same time.
+    img.onload = () => {
+      view.requestMeasure({
+        read: () => img.getBoundingClientRect().height,
+        write: (h: number) => recordWidgetHeight(this.key, h),
+      });
+    };
     if (/^(https?:|data:)/i.test(this.url)) {
       img.src = this.url;
     } else {
@@ -1333,6 +1350,11 @@ class TableWidget extends WidgetType {
   // from/to in eq() so a position shift (edit above the table) yields a fresh widget with the
   // correct write-back range; the table re-mount is cheap (pure DOM, no async).
   eq(other: TableWidget) { return other.src === this.src && other.from === this.from && other.to === this.to; }
+  /** Keyed on SRC alone, not the position: an edit above the table yields a
+   *  fresh widget with a new from/to but the same rendered height, and that
+   *  height should carry over rather than being relearned. */
+  get key() { return `table|${this.src}`; }
+  get estimatedHeight() { return knownWidgetHeight(this.key) ?? -1; }
   toDOM(view: EditorView) {
     // The widget ROOT is the scroll wrapper — the table inside it sizes to its
     // own content, which is the only way a wide table has anything to scroll.
@@ -1425,6 +1447,14 @@ class TableWidget extends WidgetType {
     } catch {
       table.textContent = this.src; // fail-soft — show source rather than a broken render
     }
+    // Built synchronously, so the height is final here — but CM has not laid it
+    // out yet, so the read has to wait for the measure phase. Banked so every
+    // OTHER instance of this table in the document, and every later mount of
+    // this one, reports a real height before it is ever built.
+    view.requestMeasure({
+      read: () => wrap.getBoundingClientRect().height,
+      write: (h: number) => recordWidgetHeight(this.key, h),
+    });
     return wrap;
   }
   ignoreEvent() { return true; }
