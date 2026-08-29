@@ -1490,7 +1490,7 @@ class MermaidWidget extends WidgetType {
   // eq + cache on the BUCKET, not the raw theme: a same-mode theme switch yields an identical
   // SVG, so it should reuse the DOM / cache rather than force a redundant re-render.
   eq(other: MermaidWidget) { return other.code === this.code && other.mermaidTheme === this.mermaidTheme; }
-  toDOM() {
+  toDOM(view: EditorView) {
     // Outer wrapper is what CM measures — it carries the vertical spacing as padding so
     // the height map (and thus the gutters) counts it (see .cm-lp-mermaid-wrap). The inner
     // panel holds the rendered SVG / placeholder / error and stays margin-free.
@@ -1545,7 +1545,19 @@ class MermaidWidget extends WidgetType {
     // Queued behind any in-flight render so mermaid's single global renderer is
     // never driven concurrently; the queue survives a failure here.
     queueMermaidRender(bucket, code)
-      .then((svg) => { layer.innerHTML = svg; wire(); })
+      .then((svg) => {
+        layer.innerHTML = svg;
+        wire();
+        // The SVG lands AFTER CodeMirror measured this widget, so the height
+        // map still holds the placeholder's height — a couple of lines instead
+        // of a diagram. Nothing re-measures on its own, so everything derived
+        // from the height map stays wrong until an unrelated edit or resize
+        // happens to force it: the gutter, the scrollbar, and the minimap,
+        // which has no geometry change to react to. Tables need none of this
+        // because they build synchronously and are already the right height
+        // when CM first measures them.
+        view.requestMeasure();
+      })
       .catch((err: unknown) => {
         // Replaces the whole panel, so a failed diagram carries no controls and
         // nothing to zoom.
