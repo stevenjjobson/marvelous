@@ -1,6 +1,12 @@
 /** Strip DFD machine-generated layers from file content: dfd_* frontmatter
  * fields and everything after the <!-- DFD:COMPRESSED --> marker.
  *
+ * Both are appended by the tool that authored the file. The frontmatter
+ * fields hold indexing metadata — a table of contents, content hashes, token
+ * counts — and the marked tail holds a condensed restatement of the document
+ * for machine reading. Neither is prose, neither is edited by hand, and both
+ * are regenerated from the body whenever it changes.
+ *
  * As of the 2026-07-29 content-model ruling this runs AT FILE OPEN (and
  * reload), so the in-memory document is pure human content — the editor,
  * minimap, outline, diff, and line counts all share one true geometry.

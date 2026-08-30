@@ -772,7 +772,7 @@ function classifyLine(state: EditorState, linePos: number): { text: string; cls:
           : { text: '•', cls: 'ulist' };
       }
     }
-  } catch { /* fail-soft — never white-screen the editor (cf. buildDfdDecorations) */ }
+  } catch { /* fail-soft — a decoration pass must never white-screen the editor */ }
   return null;
 }
 
@@ -1352,7 +1352,7 @@ const livePreviewClicks = EditorView.domEventHandlers({
 // ── Live-preview BLOCK layer (Track 5e) ──
 // Multi-line constructs (tables, mermaid fences) render as block widgets. CM6 forbids
 // ViewPlugins from providing block decorations ("Block decorations may not be specified
-// via plugins") — so, exactly like dfdMaskField above, this is a StateField. It scans
+// via plugins") — so this is a StateField rather than a ViewPlugin. It scans
 // the WHOLE body (a field has no viewport); enumeration is cheap because the expensive
 // mermaid render is deferred into the widget's toDOM (CM only calls toDOM for on-screen
 // widgets). Block ranges are line-snapped and are NOT added to atomicRanges (block
@@ -1886,9 +1886,9 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
  * The `language` axis (default 'markdown') keys the document parser by
  * file type — derive it with `editorLanguageForPath(path)`. The 'yaml'
  * set is a real YAML parse plus the shared editor chrome; the
- * markdown-only layers (DFD mask, structure gutter, wikilinks, dfd_lint
- * hygiene) key off markdown node types / markdown file conventions and
- * are omitted there.
+ * markdown-only layers (structure gutter, wikilinks, live-preview inline
+ * and block passes) key off markdown node types / markdown file
+ * conventions and are omitted there.
  */
 // Layout-true minimap (see ./minimap.ts — single coordinate system from
 // CM's own layout, exact under wraps/masks/widgets). Module-level: the
