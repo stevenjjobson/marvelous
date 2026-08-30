@@ -1,9 +1,14 @@
+import { useState } from 'react';
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
+import { UniversalContextMenu } from '../shared/UniversalContextMenu';
+import { fileMenuItems, folderMenuItems } from './fileTreeMenus';
 import type { FileNode } from '../../lib/types';
 
-function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
+type OnContext = (x: number, y: number, path: string, isDir: boolean) => void;
+
+function TreeNode({ node, depth, onContext }: { node: FileNode; depth: number; onContext: OnContext }) {
   const expandedDirs = useWorkspaceStore((s) => s.expandedDirs);
   const toggleDir = useWorkspaceStore((s) => s.toggleDir);
   const selectedFilePath = useWorkspaceStore((s) => s.selectedFilePath);
@@ -17,6 +22,7 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
       <div>
         <button
           onClick={() => toggleDir(node.path)}
+          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, node.path, true); }}
           style={pad}
           className="w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
         >
@@ -24,7 +30,7 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
           {open ? <FolderOpen size={12} className="shrink-0 text-[var(--color-accent)]" /> : <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />}
           <span className="truncate">{node.name}</span>
         </button>
-        {open && node.children.map((c) => <TreeNode key={c.path} node={c} depth={depth + 1} />)}
+        {open && node.children.map((c) => <TreeNode key={c.path} node={c} depth={depth + 1} onContext={onContext} />)}
       </div>
     );
   }
@@ -33,6 +39,7 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
   return (
     <button
       onClick={() => { void openFileInEditor(node.path); }}
+      onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, node.path, false); }}
       style={pad}
       className={`w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] cursor-pointer select-none
         ${selected
@@ -49,6 +56,10 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
 
 export function FileTree() {
   const tree = useWorkspaceStore((s) => s.tree);
+  // Lifted rather than per-node so only one menu can ever be open, and so the
+  // recursive TreeNode stays a pure row renderer.
+  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const onContext: OnContext = (x, y, path, isDir) => setCtx({ x, y, path, isDir });
 
   if (tree.length === 0) {
     return (
@@ -60,7 +71,15 @@ export function FileTree() {
 
   return (
     <div className="overflow-y-auto flex-1 py-1">
-      {tree.map((n) => <TreeNode key={n.path} node={n} depth={0} />)}
+      {tree.map((n) => <TreeNode key={n.path} node={n} depth={0} onContext={onContext} />)}
+      {ctx && (
+        <UniversalContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          onClose={() => setCtx(null)}
+          items={ctx.isDir ? folderMenuItems(ctx.path) : fileMenuItems(ctx.path)}
+        />
+      )}
     </div>
   );
 }
