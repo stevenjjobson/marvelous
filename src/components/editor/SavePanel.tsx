@@ -5,6 +5,7 @@ import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { saveFile } from '../../lib/save-file';
 import { countLineChanges } from '../../lib/diff';
 import type { EditorTab, RecordingMode } from '../../lib/types';
+import { resolveRecordingMode } from '../../lib/recording';
 
 /** Visible-impact save flow (operator ruling: a silent save is not
  * trusted — the panel shows what this save does to history BEFORE it
@@ -46,7 +47,9 @@ export function SavePanel({ tab }: { tab: EditorTab }) {
   const [headContent, setHeadContent] = useState<string | null>(null);
   /** Active tab = the mode this save will use. Default: repo's stored
    *  mode → last mode saved-with anywhere → record. */
-  const [modeTab, setModeTab] = useState<RecordingMode>(stored ?? lastRecordingMode ?? 'record');
+  const [modeTab, setModeTab] = useState<RecordingMode>(
+    repoRoot != null ? resolveRecordingMode(repoRoot, recordingModes, lastRecordingMode) : 'record',
+  );
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFor = useRef(tab.path);

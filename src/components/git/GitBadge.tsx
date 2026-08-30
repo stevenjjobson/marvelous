@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ChevronDown, FileText, GitBranch, GitCommit, Minus, Plus, X } from 'lucide-react';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
-import type { CommitDetails, GitLogEntry, GitStatus } from '../../lib/types';
+import { resolveRecordingMode } from '../../lib/recording';
+import type { CommitDetails, GitLogEntry, GitStatus, RecordingMode } from '../../lib/types';
 
 /**
  * Header git badge + repository history overlay, adapted from an earlier
@@ -13,17 +14,26 @@ import type { CommitDetails, GitLogEntry, GitStatus } from '../../lib/types';
  */
 export function GitBadge() {
   const workspace = useWorkspaceStore((s) => s.workspace);
+  const recordingModes = useWorkspaceStore((s) => s.recordingModes);
+  const lastRecordingMode = useWorkspaceStore((s) => s.lastRecordingMode);
   const [open, setOpen] = useState(false);
 
   const git = workspace?.git ?? null;
   if (!git) return null;
+
+  // Whether Marvelous commits your saves here is otherwise invisible until you
+  // open the save panel — and "Just save" is the right answer for a repo that
+  // commits itself, so the setting has to be legible from the outside.
+  const mode = resolveRecordingMode(git.repo_root, recordingModes, lastRecordingMode);
 
   return (
     <>
       <button
         onClick={() => setOpen(true)}
         className="flex items-center gap-1 px-2 py-0.5 text-[10px] rounded-full cursor-pointer transition-colors bg-[var(--color-accent-muted)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/25"
-        title={`Git repository at ${git.repo_root} — click for history`}
+        title={`Git repository at ${git.repo_root}
+${modeBlurb(mode)}
+Click for history`}
       >
         <GitBranch size={11} />
         {git.branch}
@@ -32,15 +42,25 @@ export function GitBadge() {
             ●{git.uncommitted_count}
           </span>
         )}
+        <span className="text-[var(--color-text-muted)]">{mode === 'record' ? 'versions' : 'manual'}</span>
         <ChevronDown size={11} />
       </button>
-      {open && <RepoHistoryOverlay git={git} onClose={() => setOpen(false)} />}
+      {open && <RepoHistoryOverlay git={git} mode={mode} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function RepoHistoryOverlay({ git, onClose }: { git: GitStatus; onClose: () => void }) {
+/** One sentence of plain language per mode — no git nouns. Used in the badge
+ *  tooltip and the overlay control, so both explain it the same way. */
+function modeBlurb(mode: RecordingMode): string {
+  return mode === 'record'
+    ? 'Recording versions — every save is kept in history.'
+    : 'Just saving — Marvelous is not touching history here.';
+}
+
+function RepoHistoryOverlay({ git, mode, onClose }: { git: GitStatus; mode: RecordingMode; onClose: () => void }) {
   const refreshGit = useWorkspaceStore((s) => s.refreshGit);
+  const setRecordingMode = useWorkspaceStore((s) => s.setRecordingMode);
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
@@ -100,9 +120,20 @@ function RepoHistoryOverlay({ git, onClose }: { git: GitStatus; onClose: () => v
             ) : (
               <span className="text-[12px] text-[var(--color-warning)]">{git.uncommitted_count} uncommitted</span>
             )}
-            <span className="text-[11px] text-[var(--color-text-muted)] truncate max-w-[400px]" title={git.repo_root}>
+            <span className="text-[11px] text-[var(--color-text-muted)] truncate max-w-[300px]" title={git.repo_root}>
               {git.repo_root}
             </span>
+            {/* The one always-reachable place to change this: a flat workspace
+                has no folder rows to right-click. */}
+            <button
+              onClick={() => setRecordingMode(git.repo_root, mode === 'record' ? 'manual' : 'record')}
+              title={`${modeBlurb(mode)}
+Click to switch.`}
+              className="flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full cursor-pointer transition-colors bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-active)] hover:text-[var(--color-text-primary)]"
+            >
+              <GitCommit size={12} />
+              {mode === 'record' ? 'Recording versions' : 'Just saving'}
+            </button>
           </div>
           <button
             onClick={onClose}

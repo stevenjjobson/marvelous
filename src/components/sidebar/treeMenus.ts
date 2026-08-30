@@ -13,14 +13,30 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, History, Star, StarOff } from 'lucide-react';
+import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, GitCommit, History, Star, StarOff } from 'lucide-react';
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
 import { basename } from '../../lib/path';
+import { resolveRecordingMode } from '../../lib/recording';
+import type { RecordingMode } from '../../lib/types';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
 
 export type TreeKind = 'workspace' | 'explorer';
+
+/** Windows-normalised: forward slashes to backslashes, trailing separators
+ *  dropped. The two trees source paths from different places — the Rust
+ *  walker, list_dir, the OS-association flow — and they do not agree on slash
+ *  direction. */
+const norm = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '');
+
+/** True when `path` sits inside `root`, or is `root` itself. Case-insensitive,
+ *  because Windows paths are. */
+function isInside(path: string, root: string): boolean {
+  const r = norm(root).toLowerCase();
+  const q = norm(path).toLowerCase();
+  return q === r || q.startsWith(`${r}\\`);
+}
 
 /** Path relative to the open workspace root, or the absolute path when it sits
  *  outside (Explorer rows and OS-opened guests routinely do) — never a broken
@@ -28,10 +44,9 @@ export type TreeKind = 'workspace' | 'explorer';
 function relativeToWorkspace(path: string): string {
   const root = useWorkspaceStore.getState().workspace?.path;
   if (!root) return path;
-  const norm = (p: string) => p.replace(/\//g, '\\');
-  const r = norm(root).replace(/\\+$/, '');
-  const p = norm(path);
-  return p.toLowerCase().startsWith(`${r.toLowerCase()}\\`) ? p.slice(r.length + 1) : p;
+  const r = norm(root);
+  const q = norm(path);
+  return isInside(path, root) && q.length > r.length ? q.slice(r.length + 1) : q;
 }
 
 /** Both of these have to open the file FIRST. The side panel is rendered with
@@ -124,6 +139,26 @@ function fileItems(path: string): ContextMenuItem[] {
   ];
 }
 
+/** Whether Marvelous commits your saves is a REPOSITORY setting, not a folder
+ *  one — so this appears only on rows that actually live inside the workspace's
+ *  repo, and the label says "repo" rather than "here". The badge in the header
+ *  carries the same control for a workspace with no folder rows to right-click. */
+function recordingItems(path: string): ContextMenuItem[] {
+  const ws = useWorkspaceStore.getState();
+  const git = ws.workspace?.git;
+  if (!git || !isInside(path, git.repo_root)) return [];
+  const mode = resolveRecordingMode(git.repo_root, ws.recordingModes, ws.lastRecordingMode);
+  const next: RecordingMode = mode === 'record' ? 'manual' : 'record';
+  return [
+    {
+      label: mode === 'record' ? 'Stop recording versions in this repo' : 'Record versions in this repo',
+      icon: GitCommit,
+      action: () => useWorkspaceStore.getState().setRecordingMode(git.repo_root, next),
+    },
+    divider,
+  ];
+}
+
 function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
   return [
     // Explorer's whole purpose is finding a folder to work in; the workspace
@@ -131,6 +166,7 @@ function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
     ...(tree === 'explorer' ? [openAsWorkspaceItem(path)] : []),
     favoriteItem(path),
     divider,
+    ...recordingItems(path),
     ...copyItems(path),
     divider,
     { label: 'Open folder in system explorer', icon: FolderOpen, action: () => void invoke('reveal_in_explorer', { path }) },
