@@ -6,13 +6,14 @@ import { DiffPane } from './DiffPane';
 import { ViewerPane } from './ViewerPane';
 import { EditorToolbar } from './EditorToolbar';
 import { SavePanel } from './SavePanel';
-import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock, Columns2 } from 'lucide-react';
+import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock, Columns2, Scissors, ClipboardPaste, Search, Save } from 'lucide-react';
 import { EditorSidePanel } from './EditorSidePanel';
 import { OutlineBar } from './OutlineBar';
 import { getActiveEditorView } from './editorViewRef';
 import { invoke } from '@tauri-apps/api/core';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { UniversalContextMenu } from '../shared/UniversalContextMenu';
+import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
+import { openSearchPanel } from '@codemirror/search';
 
 
 export function EditorPane() {
@@ -295,6 +296,9 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
   // Store panel sizes as fractions (0-1). Null means recalculate from panel count.
   const [sizes, setSizes] = useState<number[] | null>(null);
   const [previewCtx, setPreviewCtx] = useState<{ x: number; y: number } | null>(null);
+  // The editor panes are contenteditable, so before this they fell through to
+  // the WebView's own menu — Reload and Inspect beside Copy.
+  const [editorCtx, setEditorCtx] = useState<{ x: number; y: number } | null>(null);
   const activeTabPath = useEditorStore((s) => s.activeTabPath);
 
   // Split-mode scroll lock — when on, scrolling either pane proportionally
@@ -351,9 +355,9 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
   // (Track 5d — without the distinct id the plugin would never toggle on).
   const panels: { id: string; render: () => React.ReactNode }[] = [];
   if (editorMode === 'live') {
-    panels.push({ id: 'live', render: () => <div className="h-full overflow-auto"><MarkdownEditor readOnly={isReadOnly} livePreview /></div> });
+    panels.push({ id: 'live', render: () => <div className="h-full overflow-auto" onContextMenu={onEditorContext}><MarkdownEditor readOnly={isReadOnly} livePreview /></div> });
   } else if (editorMode === 'edit' || editorMode === 'split') {
-    panels.push({ id: 'edit', render: () => <div className="h-full overflow-auto"><MarkdownEditor readOnly={isReadOnly} /></div> });
+    panels.push({ id: 'edit', render: () => <div className="h-full overflow-auto" onContextMenu={onEditorContext}><MarkdownEditor readOnly={isReadOnly} /></div> });
   }
   if (editorMode === 'split' || editorMode === 'preview') {
     panels.push({ id: 'preview', render: () => (
@@ -366,6 +370,73 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
       </div>
     ) });
   }
+  const onEditorContext = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setEditorCtx({ x: e.clientX, y: e.clientY });
+  };
+
+  /** Clipboard and navigation against the live CodeMirror view. Everything
+   *  reads the view at click time — the menu outlives the render that opened
+   *  it, and a pane switch in between would strand a captured reference. */
+  const editorMenuItems = (): ContextMenuItem[] => {
+    const view = getActiveEditorView();
+    const dirty = useEditorStore.getState().tabs.find((t) => t.path === activeTabPath)?.dirty ?? false;
+    const sel = view ? view.state.selection.main : null;
+    const hasSelection = !!sel && !sel.empty;
+    const selectedText = view && sel && !sel.empty ? view.state.sliceDoc(sel.from, sel.to) : '';
+    return [
+      {
+        label: 'Cut', icon: Scissors, disabled: !hasSelection || isReadOnly,
+        action: () => {
+          if (!view || !sel) return;
+          void navigator.clipboard.writeText(selectedText);
+          view.dispatch({ changes: { from: sel.from, to: sel.to, insert: '' } });
+          view.focus();
+        },
+      },
+      {
+        label: 'Copy', icon: Copy, disabled: !hasSelection,
+        action: () => { if (selectedText) void navigator.clipboard.writeText(selectedText); },
+      },
+      {
+        label: 'Paste', icon: ClipboardPaste, disabled: isReadOnly,
+        action: () => {
+          if (!view) return;
+          void navigator.clipboard.readText().then((text) => {
+            if (!text) return;
+            const cur = view.state.selection.main;
+            view.dispatch({ changes: { from: cur.from, to: cur.to, insert: text } });
+            view.focus();
+          });
+        },
+      },
+      {
+        label: 'Select all', icon: MousePointer,
+        action: () => {
+          if (!view) return;
+          view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+          view.focus();
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Find in document', icon: Search,
+        action: () => { if (view) { try { openSearchPanel(view); } catch { /* fail-soft */ } } },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        // Read at click time rather than subscribed: this component does not
+        // track the tab, and the menu is built the moment it opens.
+        label: 'Save', icon: Save, disabled: !dirty || isReadOnly,
+        action: () => useEditorStore.getState().setSavePanelOpen(true),
+      },
+      {
+        label: 'Show in system explorer', icon: ExternalLink,
+        action: () => { if (activeTabPath) void invoke('reveal_in_explorer', { path: activeTabPath }); },
+      },
+    ];
+  };
+
   // Default to even split when panel count changes
   const panelCount = panels.length;
   const effectiveSizes = (sizes && sizes.length === panelCount) ? sizes : panels.map(() => 1 / panelCount);
@@ -440,6 +511,9 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
       ))}
 
       {/* Preview right-click context menu */}
+      {editorCtx && (
+        <UniversalContextMenu x={editorCtx.x} y={editorCtx.y} onClose={() => setEditorCtx(null)} items={editorMenuItems()} />
+      )}
       {previewCtx && (
         <UniversalContextMenu x={previewCtx.x} y={previewCtx.y} onClose={() => setPreviewCtx(null)}
           items={[

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ChevronDown, FileText, GitBranch, GitCommit, Minus, Plus, X } from 'lucide-react';
+import { ChevronDown, Copy, FileText, FolderOpen, GitBranch, GitCommit, Minus, Plus, RefreshCw, Terminal, X } from 'lucide-react';
+import { invoke as invokeCmd } from '@tauri-apps/api/core';
+import { UniversalContextMenu } from '../shared/UniversalContextMenu';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { resolveRecordingMode } from '../../lib/recording';
 import type { CommitDetails, GitLogEntry, GitStatus, RecordingMode } from '../../lib/types';
@@ -17,6 +19,9 @@ export function GitBadge() {
   const recordingModes = useWorkspaceStore((s) => s.recordingModes);
   const lastRecordingMode = useWorkspaceStore((s) => s.lastRecordingMode);
   const [open, setOpen] = useState(false);
+  const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null);
+  const setRecordingMode = useWorkspaceStore((s) => s.setRecordingMode);
+  const refreshGit = useWorkspaceStore((s) => s.refreshGit);
 
   const git = workspace?.git ?? null;
   if (!git) return null;
@@ -31,9 +36,10 @@ export function GitBadge() {
       <button
         onClick={() => setOpen(true)}
         className="flex items-center gap-1 px-2 py-0.5 text-[10px] rounded-full cursor-pointer transition-colors bg-[var(--color-accent-muted)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/25"
+        onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY }); }}
         title={`Git repository at ${git.repo_root}
 ${modeBlurb(mode)}
-Click for history`}
+Click for history, right-click for more`}
       >
         <GitBranch size={11} />
         {git.branch}
@@ -46,6 +52,26 @@ Click for history`}
         <ChevronDown size={11} />
       </button>
       {open && <RepoHistoryOverlay git={git} mode={mode} onClose={() => setOpen(false)} />}
+      {ctx && (
+        <UniversalContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          onClose={() => setCtx(null)}
+          items={[
+            { label: 'Repository history', icon: GitCommit, action: () => setOpen(true) },
+            {
+              label: mode === 'record' ? 'Stop recording versions' : 'Record versions',
+              icon: GitBranch,
+              action: () => setRecordingMode(git.repo_root, mode === 'record' ? 'manual' : 'record'),
+            },
+            { label: 'Refresh git status', icon: RefreshCw, action: () => void refreshGit() },
+            { label: '', action: () => {}, divider: true },
+            { label: 'Copy repository path', icon: Copy, action: () => void navigator.clipboard.writeText(git.repo_root) },
+            { label: 'Open repository folder', icon: FolderOpen, action: () => void invokeCmd('reveal_in_explorer', { path: git.repo_root }) },
+            { label: 'Open in terminal', icon: Terminal, action: () => void invokeCmd('open_in_shell', { path: git.repo_root }) },
+          ]}
+        />
+      )}
     </>
   );
 }
