@@ -96,12 +96,16 @@ Click to switch.`}
   );
 }
 
-/** One sentence of plain language per mode — no git nouns. Used in the badge
- *  tooltip and the overlay control, so both explain it the same way. */
+/** One sentence per mode, naming git outright. Used by the badge tooltip, the
+ *  status-bar control and the overlay, so all three explain it identically.
+ *
+ *  The "off" wording leads with the reassurance rather than the restriction:
+ *  the question someone actually has when they turn this off is whether their
+ *  file still saves, and it does — only the commit stops. */
 function modeBlurb(mode: RecordingMode): string {
   return mode === 'record'
-    ? 'Recording versions — every save is kept in history.'
-    : 'Just saving — Marvelous is not touching history here.';
+    ? 'Versions on — every save also makes a git commit in this repository.'
+    : 'Versions off — files still save normally, and Marvelous makes no git commits here.';
 }
 
 function RepoHistoryOverlay({ git, mode, onClose }: { git: GitStatus; mode: RecordingMode; onClose: () => void }) {

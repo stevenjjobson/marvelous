@@ -13,7 +13,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Columns2, Copy, CopyPlus, ExternalLink, FilePlus, FolderInput, FolderOpen, FolderPlus, GitCommit, History, PenLine, Star, StarOff, Terminal, Trash2 } from 'lucide-react';
+import { Columns2, Copy, CopyPlus, ExternalLink, FilePlus, FolderInput, FolderOpen, FolderPlus, GitCommit, History, PenLine, Pin, PinOff, Star, StarOff, Terminal, Trash2 } from 'lucide-react';
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
@@ -138,6 +138,17 @@ function favoriteItem(path: string): ContextMenuItem {
   return isFav
     ? { label: 'Remove from Favorites', icon: StarOff, action: () => useWorkspaceStore.getState().removeFavorite(path) }
     : { label: 'Add to Favorites', icon: Star, action: () => useWorkspaceStore.getState().addFavorite(path) };
+}
+
+/** Header workspace pins — deliberately a different list from Explorer
+ *  favorites, which is why both entries appear together. A favorite is a
+ *  shortcut in the Explorer sidebar; a pin is a monitored repo in the header,
+ *  carrying its own git state dot and switchable in one click. */
+function pinItem(path: string): ContextMenuItem {
+  const pinned = useWorkspaceStore.getState().pinnedWorkspaces.includes(path);
+  return pinned
+    ? { label: 'Unpin from header', icon: PinOff, action: () => useWorkspaceStore.getState().removePinnedWorkspace(path) }
+    : { label: 'Pin to header', icon: Pin, action: () => useWorkspaceStore.getState().addPinnedWorkspace(path) };
 }
 
 function openAsWorkspaceItem(path: string): ContextMenuItem {
@@ -281,6 +292,7 @@ function folderItems(tree: TreeKind, path: string, hasChildren?: boolean): Conte
     divider,
     ...(tree === 'explorer' ? [openAsWorkspaceItem(path)] : []),
     favoriteItem(path),
+    pinItem(path),
     divider,
     ...recordingItems(path),
     ...copyItems(path),
