@@ -93,14 +93,52 @@ async function compareWith(subjectPath: string): Promise<void> {
 
 const divider: ContextMenuItem = { label: '', action: () => {}, divider: true };
 
-/** Copy pair — the same two entries everywhere. Two flat rows rather than
- *  Obsidian's submenu: UniversalContextMenu has no submenu support, and adding
- *  one to hold two items is not worth it. */
+/** Two flat rows rather than Obsidian's submenu: UniversalContextMenu has no
+ *  submenu support, and adding one to hold two items is not worth it.
+ *
+ *  "Relative" only means something inside the workspace. Outside it,
+ *  relativeToWorkspace returns the absolute path — so the second entry would
+ *  be a verbatim duplicate of the first, which Explorer rows would hit
+ *  constantly. */
 function copyItems(path: string): ContextMenuItem[] {
+  const root = useWorkspaceStore.getState().workspace?.path;
+  const inWorkspace = root != null && isInside(path, root);
   return [
     { label: 'Copy path', icon: Copy, action: () => void navigator.clipboard.writeText(path) },
-    { label: 'Copy relative path', icon: Copy, action: () => void navigator.clipboard.writeText(relativeToWorkspace(path)) },
+    ...(inWorkspace
+      ? [{ label: 'Copy relative path', icon: Copy, action: () => void navigator.clipboard.writeText(relativeToWorkspace(path)) }]
+      : []),
   ];
+}
+
+/**
+ * Version history, offered only where it can actually answer.
+ *
+ * git_file_history opens the repo from the WORKSPACE path, not from the file's
+ * own — so a file outside the workspace's repo either errors or comes back
+ * with an empty log, which reads as "no history" when the truth is "wrong
+ * question". Explorer browses the whole filesystem, so most of what it shows
+ * is in that position.
+ *
+ * Hidden vs greyed is deliberate. In the workspace tree the absence wants
+ * explaining, because that is exactly where someone expects history to exist.
+ * While browsing in Explorer, an unavailable entry on every folder is noise.
+ */
+function historyItems(tree: TreeKind, path: string): ContextMenuItem[] {
+  const git = useWorkspaceStore.getState().workspace?.git;
+  if (git && isInside(path, git.repo_root)) {
+    return [{ label: 'Open version history', icon: History, action: () => void openVersionHistory(path) }];
+  }
+  if (tree !== 'workspace') return [];
+  return [{
+    label: 'Open version history',
+    icon: History,
+    action: () => {},
+    disabled: true,
+    disabledReason: git
+      ? 'This file sits outside the repository, so it has no version history.'
+      : 'This folder is not a git repository. Marvelous keeps version history only inside one — it never creates a repository for you.',
+  }];
 }
 
 /** FOLDERS ONLY. workspaceStore documents `favorites` as pinned FOLDER paths
@@ -127,9 +165,10 @@ function openAsWorkspaceItem(path: string): ContextMenuItem {
   };
 }
 
-function fileItems(path: string): ContextMenuItem[] {
+function fileItems(tree: TreeKind, path: string): ContextMenuItem[] {
   return [
-    { label: 'Open version history', icon: History, action: () => void openVersionHistory(path) },
+    ...historyItems(tree, path),
+    // Reads two files and diffs them — no git involved, so it works anywhere.
     { label: 'Compare with…', icon: Columns2, action: () => void compareWith(path) },
     divider,
     ...copyItems(path),
@@ -175,5 +214,5 @@ function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
 
 /** THE menu builder — every right-click in either tree resolves through here. */
 export function treeMenuItems(tree: TreeKind, path: string, isDir: boolean): ContextMenuItem[] {
-  return isDir ? folderItems(tree, path) : fileItems(path);
+  return isDir ? folderItems(tree, path) : fileItems(tree, path);
 }
