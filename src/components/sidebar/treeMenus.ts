@@ -23,6 +23,7 @@ import { createFolder, createNote, duplicateFile, moveFile, renameEntry, trashFi
 import { useDialogStore } from '../../stores/dialogStore';
 import type { RecordingMode } from '../../lib/types';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
+import type { Backlink } from '../../lib/types';
 
 export type TreeKind = 'workspace' | 'explorer';
 
@@ -167,14 +168,54 @@ function openAsWorkspaceItem(path: string): ContextMenuItem {
 /** Ask for a name, then run the operation. The dialog stays open and shows
  *  the message when the backend refuses — which is why those refusals are
  *  written as prose rather than error codes. */
-function askName(title: string, initialValue: string, confirmLabel: string, run: (name: string) => Promise<unknown>) {
+function askName(
+  title: string,
+  initialValue: string,
+  confirmLabel: string,
+  run: (name: string) => Promise<unknown>,
+  detail?: () => Promise<string | null>,
+) {
   useDialogStore.getState().ask({
     kind: 'input',
     title,
     initialValue,
     confirmLabel,
+    detail,
     onConfirm: async (name) => { await run(name); },
   });
+}
+
+/**
+ * What a rename is about to break, counted rather than merely disclaimed.
+ *
+ * Renaming a note leaves every inbound link pointing at a name that no longer
+ * exists — a real cost in a wiki, and one a static "links are not updated"
+ * note under the field would not make anyone check. get_backlinks already
+ * walks the workspace looking for exactly these references, so the specific
+ * answer costs no more than the general warning would have.
+ *
+ * Returns null when nothing links here, so the dialog stays quiet in the
+ * common case. Only meaningful inside the workspace — the command resolves
+ * against the open workspace root, so an Explorer file elsewhere has no
+ * answer to give.
+ */
+function renameConsequence(path: string): () => Promise<string | null> {
+  return async () => {
+    const root = useWorkspaceStore.getState().workspace?.path;
+    if (!root || !isInside(path, root)) return null;
+    try {
+      const links = await invoke<Backlink[]>('get_backlinks', { path });
+      if (links.length === 0) return null;
+      const names = links.slice(0, 4).map((b) => b.title || basename(b.path));
+      const rest = links.length - names.length;
+      const list = names.join(', ') + (rest > 0 ? ', and ' + rest + ' more' : '');
+      const subject = links.length === 1 ? '1 note links' : links.length + ' notes link';
+      return subject + ' to this and will not be updated: ' + list;
+    } catch {
+      // A failed scan must not block a rename — the operation is still valid.
+      return null;
+    }
+  };
 }
 
 function renameItem(path: string): ContextMenuItem {
@@ -186,7 +227,8 @@ function renameItem(path: string): ContextMenuItem {
   return {
     label: 'Rename…',
     icon: PenLine,
-    action: () => askName('Rename', basename(path), 'Rename', (name) => renameEntry(path, name)),
+    action: () =>
+      askName('Rename', basename(path), 'Rename', (name) => renameEntry(path, name), renameConsequence(path)),
   };
 }
 

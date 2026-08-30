@@ -16,6 +16,7 @@ export function AppDialog() {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [detail, setDetail] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Reset per request rather than per mount — the component stays mounted.
@@ -24,6 +25,13 @@ export function AppDialog() {
     setValue(request.initialValue ?? '');
     setError(null);
     setBusy(false);
+    setDetail(null);
+    if (!request.detail) return;
+    // Ignore a resolution that lands after the dialog moved on — the scan
+    // outlives a quick cancel-and-reopen.
+    let live = true;
+    void request.detail().then((d) => { if (live) setDetail(d); }).catch(() => {});
+    return () => { live = false; };
   }, [request]);
 
   // Select the name but not its extension: renaming "notes.md" almost always
@@ -90,6 +98,9 @@ export function AppDialog() {
               spellCheck={false}
               className="w-full px-2 py-1.5 text-[12px] rounded-[var(--radius-sm)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] border border-[var(--color-border)] focus:border-[var(--color-border-focus)] focus:outline-none"
             />
+          )}
+          {detail && (
+            <p className="text-[11px] leading-relaxed text-[var(--color-warning)]">{detail}</p>
           )}
           {error && (
             <p className="text-[11px] leading-relaxed text-[var(--color-error)]">{error}</p>

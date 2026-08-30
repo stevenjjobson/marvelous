@@ -24,6 +24,11 @@ export interface DialogRequest {
   /** Styles the confirm button as destructive. */
   danger?: boolean;
   onConfirm: (value: string) => Promise<void> | void;
+  /** Optional consequence of the action, loaded AFTER the dialog is on screen.
+   *  Scanning a large workspace takes long enough to be felt, and a dialog
+   *  that hesitates before appearing is worse than one whose warning arrives a
+   *  beat later. Resolve to null when there is nothing to warn about. */
+  detail?: () => Promise<string | null>;
 }
 
 interface DialogState {
