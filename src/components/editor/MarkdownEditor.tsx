@@ -27,6 +27,12 @@ import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
 
+/** Ceiling on a rendered inline image, in px. Shared with the height prewarm
+ *  below rather than written twice: the prewarm banks a height for images it
+ *  has never displayed, and an estimate that ignores this cap is wrong by
+ *  however much taller the image would have been. */
+const LP_IMG_MAX_HEIGHT = 320;
+
 export const editorTheme = EditorView.theme({
   '&': {
     backgroundColor: 'var(--color-bg-editor)',
@@ -337,7 +343,7 @@ export const editorTheme = EditorView.theme({
   },
   '.cm-lp-img': {
     maxWidth: '100%',
-    maxHeight: '320px',
+    maxHeight: `${LP_IMG_MAX_HEIGHT}px`,
     borderRadius: 'var(--radius-sm)',
     display: 'inline-block',
     verticalAlign: 'top',
@@ -1743,7 +1749,13 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
     const record = (url: string, img: HTMLImageElement) => {
       const w = img.naturalWidth || 1;
       const h = img.naturalHeight || 0;
-      recordWidgetHeight(`img|${url}`, w > contentW ? h * (contentW / w) : h);
+      // Both constraints, in the order the browser applies them: max-width
+      // scales the image down, then max-height clamps what is left. Missing
+      // the clamp banked a far-too-tall estimate for any image over the cap —
+      // most visibly for remote graphics, which tend to be large and are the
+      // ones still relying on the estimate when the pane scrolls past them.
+      const scaled = w > contentW ? h * (contentW / w) : h;
+      recordWidgetHeight(`img|${url}`, Math.min(scaled, LP_IMG_MAX_HEIGHT));
       this.settled();
     };
     let started = 0;
