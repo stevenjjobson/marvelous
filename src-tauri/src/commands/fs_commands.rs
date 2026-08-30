@@ -191,6 +191,48 @@ pub fn open_path_default(path: String) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Open a terminal at this path. A file resolves to the folder holding it —
+/// a shell can only be opened somewhere, and "where this file lives" is what
+/// the user means by right-clicking one.
+#[tauri::command]
+pub fn open_in_shell(path: String) -> Result<(), AppError> {
+    let path_buf = PathBuf::from(&path);
+    if !path_buf.exists() {
+        return Err(AppError::FileNotFound(path));
+    }
+    let dir = if path_buf.is_dir() {
+        path_buf.clone()
+    } else {
+        path_buf.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| path_buf.clone())
+    };
+    #[cfg(target_os = "windows")]
+    {
+        // Windows Terminal is the default console host on 11 and absent on
+        // older installs, so a failed spawn is expected rather than an error.
+        if std::process::Command::new("wt").arg("-d").arg(&dir).spawn().is_err() {
+            std::process::Command::new("powershell")
+                .current_dir(&dir)
+                .arg("-NoExit")
+                .spawn()
+                .ok();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg("-a").arg("Terminal").arg(&dir).spawn().ok();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // No single answer here — take the first that starts.
+        for term in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
+            if std::process::Command::new(term).current_dir(&dir).spawn().is_ok() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn reveal_in_explorer(path: String) -> Result<(), AppError> {
     let path_buf = PathBuf::from(&path);

@@ -13,7 +13,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, GitCommit, History, Star, StarOff } from 'lucide-react';
+import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, GitCommit, History, Star, StarOff, Terminal } from 'lucide-react';
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
@@ -174,6 +174,9 @@ function fileItems(tree: TreeKind, path: string): ContextMenuItem[] {
     ...copyItems(path),
     divider,
     { label: 'Show in system explorer', icon: ExternalLink, action: () => void invoke('reveal_in_explorer', { path }) },
+    // Labelled the way Windows 11's own context menu labels it, rather than
+    // "default shell" — people look for the word they already know.
+    { label: 'Open in terminal', icon: Terminal, action: () => void invoke('open_in_shell', { path }) },
     { label: 'Open in default app', icon: ExternalLink, action: () => void invoke('open_path_default', { path }) },
   ];
 }
@@ -209,6 +212,7 @@ function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
     ...copyItems(path),
     divider,
     { label: 'Open folder in system explorer', icon: FolderOpen, action: () => void invoke('reveal_in_explorer', { path }) },
+    { label: 'Open in terminal', icon: Terminal, action: () => void invoke('open_in_shell', { path }) },
   ];
 }
 

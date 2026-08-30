@@ -70,6 +70,7 @@ pub fn run() {
             fs_commands::read_image_data_url,
             fs_commands::reveal_in_explorer,
             fs_commands::open_path_default,
+            fs_commands::open_in_shell,
             outline_commands::markdown_headings,
             watch_commands::watch_files,
             git_commands::git_repo_status,
