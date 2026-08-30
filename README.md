@@ -28,6 +28,23 @@ When a tool rewrites your files, the question is always *what exactly changed, a
 - **Per-file history** with diffs, and one-click revert to any earlier version
 - **Repo monitor bar** — pin the folders you care about as chips with live git status dots; see at a glance which repos have uncommitted work
 
+## Safe to leave open while something else writes
+
+Agents do not ask before touching a file, and they do not wait for you to close it.
+
+- **External-change detection** — when another tool writes a file you have open, a banner says how much changed and how many writes have landed, and offers three ways out: reload it, keep yours, or review it block by block in the compare pane and pull back only the parts you want
+- **Detection is content-based** — a tool that rewrites a file without changing anything, or changes only line endings, stays silent. You are told when something actually differs, not when something was touched
+- **Atomic saves** — a save writes a neighbouring temp file and renames it into place, so anything reading that path gets the old bytes or the new ones, never half of each
+
+## Managing files
+
+Right-click anything in either tree — the workspace tree or the built-in file explorer.
+
+- **New note, new folder, rename, duplicate, move, delete** — deletes go to the OS recycle bin, never a hard unlink
+- **Deliberately narrow on folders.** Marvelous creates them, and renames them while they are still empty. It will not move or delete a populated folder — your file manager does that properly, has an undo this app cannot offer, and is one click away in the same menu
+- **Copy path or workspace-relative path**, reveal in the file manager, open a terminal there
+- **Version history and compare-with** on any file inside the repository
+
 ## Git-aware, not git-dependent
 
 If the folder you open sits inside a git repository, Marvelous activates version handling automatically. Saving opens a panel that shows the impact before you commit to it (`+N added · −M removed`), and each repo remembers how you want to work:
@@ -43,7 +60,7 @@ If the folder is not a git repo, all of that quietly disappears and Marvelous is
 
 - **Code files** — syntax highlighting for ~20 languages, theme-matched
 - **PDF and HTML viewing** in-app (sandboxed; PDFs via the native engine)
-- **12 themes**, configurable fonts, and a keyboard-shortcut reference in the status bar
+- **12 themes**, configurable fonts, and a status bar carrying caret position, document stats, repository state, and a keyboard-shortcut reference
 - **Open with** — the installer registers Marvelous for markdown and common text formats. Double-clicking an associated file opens it directly, focusing the running window if there is one, and reveals it in the built-in file explorer
 
 ## Development
@@ -54,6 +71,8 @@ npm run tauri dev   # full app (vite on :5174 + cargo)
 ```
 
 Frontend-only checks: `npx tsc -b && npx vite build`. Backend: `cd src-tauri && cargo check`. Extension-list invariants: `npm run check:exts`.
+
+`npm run hooks:install` installs a pre-commit hook that runs the extension-list check. Git hooks are not tree-resident, so a fresh clone has none until you run it.
 
 Built with Tauri 2, React 19, CodeMirror 6, and git2 (libgit2).
 
