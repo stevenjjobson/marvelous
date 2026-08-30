@@ -178,7 +178,7 @@ export function StatusBar() {
   );
 
   return (
-    <div className="h-6 shrink-0 flex items-center gap-3 px-2 text-[10px] text-[var(--color-text-muted)] bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)]">
+    <div className="h-6 shrink-0 flex items-center gap-3 px-2 text-[10px] text-[var(--color-text-secondary)] bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)]">
       {workspace && (
         <button
           onClick={toggleSidebar}
@@ -193,7 +193,7 @@ export function StatusBar() {
           <span
             className={`flex items-center justify-center w-[24px] h-[18px] border border-[var(--color-border)] transition-colors group-hover:bg-[var(--color-bg-hover)]
               ${sidebarCollapsed
-                ? 'mt-[3px] rounded-[var(--radius-sm)] bg-transparent text-[var(--color-text-muted)] group-hover:text-[var(--color-text-primary)]'
+                ? 'mt-[3px] rounded-[var(--radius-sm)] bg-transparent text-[var(--color-text-secondary)] group-hover:text-[var(--color-text-primary)]'
                 // Accent border, matching the sidebar's own accent outline.
                 : 'relative z-10 -mt-px rounded-b-[var(--radius-sm)] border-t-0 border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
               }`}
@@ -244,7 +244,7 @@ export function StatusBar() {
           void persistConfigPatch({ theme: t });
         }}
         title="Theme"
-        className="shrink-0 text-[10px] bg-transparent text-[var(--color-text-muted)] border-none outline-none cursor-pointer hover:text-[var(--color-text-secondary)]"
+        className="shrink-0 text-[10px] bg-transparent text-[var(--color-text-secondary)] border-none outline-none cursor-pointer hover:text-[var(--color-text-primary)]"
       >
         {THEMES.map((t) => (
           <option key={t} value={t} className="bg-[var(--color-bg-primary)] text-[var(--color-text-primary)]">

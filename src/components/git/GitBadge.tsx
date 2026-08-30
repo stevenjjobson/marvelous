@@ -28,7 +28,7 @@ export function GitBadge() {
   if (!git) {
     return (
       <span
-        className="h-full px-1.5 flex items-center shrink-0 text-[var(--color-text-muted)]"
+        className="h-full px-1.5 flex items-center shrink-0 text-[var(--color-text-secondary)]"
         title="This folder is not a git repository — version history is unavailable. Marvelous never creates one for you."
       >
         no git
@@ -66,8 +66,8 @@ Click for history, right-click for more`}
 Click to switch.`}
         className="h-full px-1.5 flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
       >
-        <span className="text-[var(--color-text-muted)]">Versions:</span>
-        <span className={mode === 'record' ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-text-muted)]'}>
+        <span className="text-[var(--color-text-secondary)]">Versions:</span>
+        <span className={mode === 'record' ? 'text-[var(--color-success)]' : 'text-[var(--color-text-secondary)]'}>
           {mode === 'record' ? 'on' : 'off'}
         </span>
       </button>

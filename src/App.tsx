@@ -46,7 +46,7 @@ function SidebarModeToggle() {
           // accent, which is all the distinction two options need — a filled
           // pill made a panel switch look like the loudest control in the app.
           ? 'text-[var(--color-accent)] font-medium'
-          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
+          : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]'
         }`}
     >
       {icon}

@@ -1,26 +1,27 @@
 import { useState } from 'react';
-import { FolderOpen, PinOff, Plus, RefreshCw } from 'lucide-react';
+import { Folder, FolderOpen, GitBranch, PinOff, Plus, RefreshCw } from 'lucide-react';
 import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { chooseFolder } from '../../lib/config';
 import { basename } from '../../lib/path';
 import type { GitStatus } from '../../lib/types';
 
-/** Monitor dot: dirty → warning, clean → success, no repo → hollow muted. */
-function StateDot({ status }: { status: GitStatus | null | undefined }) {
+/** Monitor glyph: a git branch for repositories, coloured by state — success
+ *  when clean, warning when there is uncommitted work — and a plain folder for
+ *  anything that is not a repository.
+ *
+ *  Two coloured dots and a hollow one said "these differ" without saying how,
+ *  and the hollow one was the least legible thing in the bar. The shape now
+ *  carries the kind and the colour carries the state, so a glance answers both
+ *  questions instead of neither. */
+function StateGlyph({ status }: { status: GitStatus | null | undefined }) {
   if (!status) {
-    return (
-      <span
-        className="w-1.5 h-1.5 rounded-full shrink-0 border border-[var(--color-text-muted)] opacity-50"
-        aria-hidden
-      />
-    );
+    return <Folder size={11} className="shrink-0 text-[var(--color-text-secondary)]" aria-hidden />;
   }
   return (
-    <span
-      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-        status.is_clean ? 'bg-[var(--color-success)]' : 'bg-[var(--color-warning)]'
-      }`}
+    <GitBranch
+      size={11}
+      className={`shrink-0 ${status.is_clean ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]'}`}
       aria-hidden
     />
   );
@@ -77,10 +78,10 @@ export function WorkspacePins() {
                 // opaque bg-primary chip keeps the app's standard
                 // accent-on-primary contrast and still lifts off the band.
                 ? 'border-[var(--color-accent)] text-[var(--color-accent)] font-medium'
-                : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:border-[var(--color-border)]'
+                : 'border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border)]'
               }`}
           >
-            <StateDot status={pinStatuses[path]} />
+            <StateGlyph status={pinStatuses[path]} />
             {basename(path)}
           </button>
         );
@@ -90,7 +91,7 @@ export function WorkspacePins() {
           void chooseFolder('Pin a folder or repo').then((chosen) => { if (chosen) addPinnedWorkspace(chosen); });
         }}
         title="Pin a folder or repo to the header"
-        className="p-1 rounded-[var(--radius-sm)] shrink-0 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
+        className="p-1 rounded-[var(--radius-sm)] shrink-0 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
       >
         <Plus size={12} />
       </button>
