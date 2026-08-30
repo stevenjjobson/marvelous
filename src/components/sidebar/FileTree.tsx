@@ -6,7 +6,7 @@ import { UniversalContextMenu } from '../shared/UniversalContextMenu';
 import { treeMenuItems } from './treeMenus';
 import type { FileNode } from '../../lib/types';
 
-type OnContext = (x: number, y: number, path: string, isDir: boolean) => void;
+type OnContext = (x: number, y: number, path: string, isDir: boolean, hasChildren?: boolean) => void;
 
 function TreeNode({ node, depth, onContext }: { node: FileNode; depth: number; onContext: OnContext }) {
   const expandedDirs = useWorkspaceStore((s) => s.expandedDirs);
@@ -22,7 +22,7 @@ function TreeNode({ node, depth, onContext }: { node: FileNode; depth: number; o
       <div>
         <button
           onClick={() => toggleDir(node.path)}
-          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, node.path, true); }}
+          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, node.path, true, node.children.length > 0); }}
           style={pad}
           className="w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
         >
@@ -58,8 +58,8 @@ export function FileTree() {
   const tree = useWorkspaceStore((s) => s.tree);
   // Lifted rather than per-node so only one menu can ever be open, and so the
   // recursive TreeNode stays a pure row renderer.
-  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
-  const onContext: OnContext = (x, y, path, isDir) => setCtx({ x, y, path, isDir });
+  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean } | null>(null);
+  const onContext: OnContext = (x, y, path, isDir, hasChildren) => setCtx({ x, y, path, isDir, hasChildren });
 
   if (tree.length === 0) {
     return (
@@ -77,7 +77,7 @@ export function FileTree() {
           x={ctx.x}
           y={ctx.y}
           onClose={() => setCtx(null)}
-          items={treeMenuItems('workspace', ctx.path, ctx.isDir)}
+          items={treeMenuItems('workspace', ctx.path, ctx.isDir, ctx.hasChildren)}
         />
       )}
     </div>

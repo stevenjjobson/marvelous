@@ -9,7 +9,7 @@ import { UniversalContextMenu } from '../shared/UniversalContextMenu';
 import { treeMenuItems } from './treeMenus';
 import type { DirEntry } from '../../lib/types';
 
-type OnContext = (x: number, y: number, path: string, isDir: boolean) => void;
+type OnContext = (x: number, y: number, path: string, isDir: boolean, hasChildren?: boolean) => void;
 
 /**
  * Explorer sidebar — Windows-Explorer facsimile in three sections:
@@ -28,7 +28,7 @@ export function ExplorerTree() {
   const children = useWorkspaceStore((s) => s.explorerChildren);
   const drives = useWorkspaceStore((s) => s.drives);
   const favorites = useWorkspaceStore((s) => s.favorites);
-  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean } | null>(null);
 
   useEffect(() => {
     void ensureHomeLoaded();
@@ -40,7 +40,7 @@ export function ExplorerTree() {
 
   const rootEntries = children[homeDir] ?? [];
   const homeName = homeDir.split(/[\\/]/).filter(Boolean).pop() || homeDir;
-  const onContext: OnContext = (x, y, path, isDir) => setCtx({ x, y, path, isDir });
+  const onContext: OnContext = (x, y, path, isDir, hasChildren) => setCtx({ x, y, path, isDir, hasChildren });
 
   return (
     <div className="overflow-y-auto flex-1 py-1">
@@ -70,7 +70,7 @@ export function ExplorerTree() {
       </Section>
 
       {ctx && (
-        <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={treeMenuItems('explorer', ctx.path, ctx.isDir)} />
+        <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={treeMenuItems('explorer', ctx.path, ctx.isDir, ctx.hasChildren)} />
       )}
     </div>
   );
@@ -136,7 +136,7 @@ function ExplorerNode({
       <div>
         <button
           onClick={() => { void toggleExplorerDir(entry.path); }}
-          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path, true); }}
+          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path, true, kids !== undefined ? kids.length > 0 : undefined); }}
           style={pad}
           className="w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
           title={`${entry.path} — right-click for options`}

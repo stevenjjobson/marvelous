@@ -13,12 +13,14 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, GitCommit, History, Star, StarOff, Terminal } from 'lucide-react';
+import { Columns2, Copy, CopyPlus, ExternalLink, FilePlus, FolderInput, FolderOpen, FolderPlus, GitCommit, History, PenLine, Star, StarOff, Terminal, Trash2 } from 'lucide-react';
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
 import { basename, isInside, normalizePath } from '../../lib/path';
 import { resolveRecordingMode } from '../../lib/recording';
+import { createFolder, createNote, duplicateFile, moveFile, renameEntry, trashFile } from '../../lib/file-ops';
+import { useDialogStore } from '../../stores/dialogStore';
 import type { RecordingMode } from '../../lib/types';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
 
@@ -151,9 +153,77 @@ function openAsWorkspaceItem(path: string): ContextMenuItem {
   };
 }
 
+/** Ask for a name, then run the operation. The dialog stays open and shows
+ *  the message when the backend refuses — which is why those refusals are
+ *  written as prose rather than error codes. */
+function askName(title: string, initialValue: string, confirmLabel: string, run: (name: string) => Promise<unknown>) {
+  useDialogStore.getState().ask({
+    kind: 'input',
+    title,
+    initialValue,
+    confirmLabel,
+    onConfirm: async (name) => { await run(name); },
+  });
+}
+
+function renameItem(path: string, hasChildren: boolean | undefined, isDir: boolean): ContextMenuItem {
+  // A folder is renameable only while empty. hasChildren is a reliable NO
+  // when true; false is inconclusive, because the tree lists only displayable
+  // files — a folder of images looks childless here and is not empty. So a
+  // known-populated folder is greyed out with a reason, and everything else
+  // is offered with the backend as the authority.
+  if (isDir && hasChildren) {
+    return {
+      label: 'Rename…',
+      icon: PenLine,
+      action: () => {},
+      disabled: true,
+      disabledReason: 'Marvelous renames a folder only while it is empty. Use the system file manager for anything more.',
+    };
+  }
+  return {
+    label: 'Rename…',
+    icon: PenLine,
+    action: () => askName('Rename', basename(path), 'Rename', (name) => renameEntry(path, name)),
+  };
+}
+
+function deleteItem(path: string): ContextMenuItem {
+  const tab = useEditorStore.getState().tabs.find((t) => t.path === path);
+  const name = basename(path);
+  return {
+    label: 'Delete',
+    icon: Trash2,
+    danger: true,
+    action: () =>
+      useDialogStore.getState().ask({
+        kind: 'confirm',
+        title: `Delete ${name}?`,
+        // Say which way it goes — recycle bin is recoverable, and an open
+        // tab with unsaved edits is not, so both belong in the question.
+        message: tab?.dirty
+          ? `It goes to the recycle bin. ${name} is open with unsaved changes, and those will be discarded.`
+          : 'It goes to the recycle bin, so you can restore it from there.',
+        confirmLabel: 'Delete',
+        danger: true,
+        onConfirm: async () => { await trashFile(path); },
+      }),
+  };
+}
+
 function fileItems(tree: TreeKind, path: string): ContextMenuItem[] {
   return [
     ...historyItems(tree, path),
+    divider,
+    renameItem(path, undefined, false),
+    { label: 'Duplicate', icon: CopyPlus, action: () => void duplicateFile(path) },
+    {
+      label: 'Move to…',
+      icon: FolderInput,
+      action: () => void pickFolderAndMove(path),
+    },
+    deleteItem(path),
+    divider,
     // Reads two files and diffs them — no git involved, so it works anywhere.
     { label: 'Compare with…', icon: Columns2, action: () => void compareWith(path) },
     divider,
@@ -187,10 +257,25 @@ function recordingItems(path: string): ContextMenuItem[] {
   ];
 }
 
-function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
+async function pickFolderAndMove(path: string): Promise<void> {
+  const picked = await openDialog({ directory: true, title: 'Move to…' });
+  if (typeof picked !== 'string' || !picked) return;
+  try {
+    await moveFile(path, picked);
+  } catch (err) {
+    // No dialog is open to show this in — the folder picker has closed.
+    console.error('Move failed:', err);
+  }
+}
+
+function folderItems(tree: TreeKind, path: string, hasChildren?: boolean): ContextMenuItem[] {
   return [
     // Explorer's whole purpose is finding a folder to work in; the workspace
     // tree's is working in the one already open.
+    { label: 'New note', icon: FilePlus, action: () => askName('New note', 'Untitled.md', 'Create', (name) => createNote(path, name)) },
+    { label: 'New folder', icon: FolderPlus, action: () => askName('New folder', 'New folder', 'Create', (name) => createFolder(path, name)) },
+    renameItem(path, hasChildren, true),
+    divider,
     ...(tree === 'explorer' ? [openAsWorkspaceItem(path)] : []),
     favoriteItem(path),
     divider,
@@ -203,6 +288,6 @@ function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
 }
 
 /** THE menu builder — every right-click in either tree resolves through here. */
-export function treeMenuItems(tree: TreeKind, path: string, isDir: boolean): ContextMenuItem[] {
-  return isDir ? folderItems(tree, path) : fileItems(tree, path);
+export function treeMenuItems(tree: TreeKind, path: string, isDir: boolean, hasChildren?: boolean): ContextMenuItem[] {
+  return isDir ? folderItems(tree, path, hasChildren) : fileItems(tree, path);
 }
