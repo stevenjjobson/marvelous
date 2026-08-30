@@ -9,5 +9,9 @@ Thumbs.db
 CLAUDE.md
 .claude/
 .mcp.json
+
+# MIND brief output — per-machine local state, never committed.
+.hope-memory/*
+!.hope-memory/harvest/
 Marvelous_Graphics_Asset_Sheet2.png
 docs/demo-notes/

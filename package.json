@@ -7,6 +7,7 @@
     "check:exts": "node scripts/check-ext-sync.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "hooks:install": "node scripts/hooks-install.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },
