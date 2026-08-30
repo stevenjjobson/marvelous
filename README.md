@@ -2,7 +2,7 @@
 
 A fast, standalone desktop reader/editor for the markdown your AI tools write — and a review surface for the changes they make.
 
-![Marvelous — live markdown rendering with outline, wikilinks, per-file git history, and minimap](docs/screenshot.png)
+![Marvelous — live markdown rendering with wikilinks and backlinks, per-file history with diffs, and a structure minimap](docs/screenshot.png)
 
 Coding agents produce two things worth looking at: a growing pile of markdown (notes, specs, plans, findings) and a stream of edits to files you own. Marvelous is built for both. Open any folder — no import, no database, no sync service — and it reads what is already on disk.
 
