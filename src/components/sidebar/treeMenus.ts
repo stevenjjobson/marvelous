@@ -17,26 +17,12 @@ import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, GitCommit, Histo
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
-import { basename } from '../../lib/path';
+import { basename, isInside, normalizePath } from '../../lib/path';
 import { resolveRecordingMode } from '../../lib/recording';
 import type { RecordingMode } from '../../lib/types';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
 
 export type TreeKind = 'workspace' | 'explorer';
-
-/** Windows-normalised: forward slashes to backslashes, trailing separators
- *  dropped. The two trees source paths from different places — the Rust
- *  walker, list_dir, the OS-association flow — and they do not agree on slash
- *  direction. */
-const norm = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '');
-
-/** True when `path` sits inside `root`, or is `root` itself. Case-insensitive,
- *  because Windows paths are. */
-function isInside(path: string, root: string): boolean {
-  const r = norm(root).toLowerCase();
-  const q = norm(path).toLowerCase();
-  return q === r || q.startsWith(`${r}\\`);
-}
 
 /** Path relative to the open workspace root, or the absolute path when it sits
  *  outside (Explorer rows and OS-opened guests routinely do) — never a broken
@@ -44,8 +30,8 @@ function isInside(path: string, root: string): boolean {
 function relativeToWorkspace(path: string): string {
   const root = useWorkspaceStore.getState().workspace?.path;
   if (!root) return path;
-  const r = norm(root);
-  const q = norm(path);
+  const r = normalizePath(root);
+  const q = normalizePath(path);
   return isInside(path, root) && q.length > r.length ? q.slice(r.length + 1) : q;
 }
 

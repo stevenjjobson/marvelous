@@ -1,5 +1,44 @@
+// THE path comparison helpers. Four copies of "is this path inside that one"
+// existed before this file collected them, and they disagreed on slash
+// direction and trailing separators — which matters, because a path
+// comparison that silently answers "no" is how a file operation misses state
+// it was supposed to update.
+
 /** Last path component, tolerating both separators and trailing slashes.
  *  The single shared basename — don't inline new `split(/[\\/]/)` variants. */
 export function basename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+}
+
+/** Everything above a path — its containing folder, without a trailing
+ *  separator. Returns '' when there is nothing above it. */
+export function dirname(p: string): string {
+  const n = normalizePath(p);
+  const cut = n.lastIndexOf('\\');
+  return cut <= 0 ? '' : n.slice(0, cut);
+}
+
+/** Windows-normalised: forward slashes become backslashes, trailing
+ *  separators are dropped. Paths reach the UI from the Rust walker, from
+ *  list_dir, and from the OS file-association flow, and those three do not
+ *  agree on slash direction. */
+export function normalizePath(p: string): string {
+  return p.replace(/\//g, '\\').replace(/\\+$/, '');
+}
+
+/** True when `path` sits inside `root`, or IS `root`.
+ *
+ *  Case-insensitive because Windows paths are, and separator-normalised
+ *  because the callers are not. The `+ '\\'` on the prefix test is what stops
+ *  `C:\notes-old` matching inside `C:\notes`. */
+export function isInside(path: string, root: string): boolean {
+  const r = normalizePath(root).toLowerCase();
+  const p = normalizePath(path).toLowerCase();
+  return p === r || p.startsWith(`${r}\\`);
+}
+
+/** Join a folder and a name into a path, normalising the folder first. */
+export function joinPath(dir: string, name: string): string {
+  const d = normalizePath(dir);
+  return d ? `${d}\\${name}` : name;
 }

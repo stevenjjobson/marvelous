@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { persistConfigPatch } from '../lib/config';
+import { isInside } from '../lib/path';
 import type { DirEntry, FileNode, GitStatus, MarkdownFileEntry, RecordingMode, WorkspaceInfo } from '../lib/types';
 
 export type SidebarMode = 'workspace' | 'explorer';
@@ -201,14 +202,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   expandExplorerTo: async (dirPath) => {
     await get().ensureHomeLoaded();
-    const norm = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
     const { homeDir } = get();
 
     // Pick the subtree root: Home when the path lives under it, else the
     // drive root ("C:\" — matches list_drives output). UNC paths match
     // neither: bail (the file still opens; only the tree reveal is skipped).
     let root: string;
-    if (homeDir && (norm(dirPath) + '\\').startsWith(norm(homeDir) + '\\')) {
+    if (homeDir && isInside(dirPath, homeDir)) {
       root = homeDir;
     } else if (/^[a-zA-Z]:[\\/]/.test(dirPath)) {
       root = dirPath.slice(0, 3).replace('/', '\\');
@@ -288,9 +288,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   refreshPinStatuses: async (onlyContaining?: string) => {
     const all = get().pinnedWorkspaces;
-    const norm = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
     const pins = onlyContaining
-      ? all.filter((p) => (norm(onlyContaining) + '\\').startsWith(norm(p) + '\\'))
+      ? all.filter((p) => isInside(onlyContaining, p))
       : all;
     if (pins.length === 0) return;
     if (pinRefreshInFlight) {
