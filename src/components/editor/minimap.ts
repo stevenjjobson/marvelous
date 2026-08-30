@@ -159,6 +159,32 @@ const TABLE_RE = /^\s*\|/;
 const IMG_RE = /!\[[^\]]*\]\(([^)]+)\)/;
 const HEAD_RE = /^#{1,6}\s/;
 
+// ── Line-art classification ──
+// Box diagrams inside code fences drew their borders far too heavy: the
+// silhouette painted a border run at full row height, and the per-character
+// modes painted full-cell marks. Both reached the same fate because the box
+// range sits outside the glyph atlas, so even glyph mode falls through to
+// marks for these characters — and a hairline box came out a solid slab.
+//
+// Horizontal strokes now draw as a thin centred rule. Verticals and corners
+// keep their column, because a box SIDE genuinely is one column wide.
+const isBoxDrawingCode = (c: number) => c >= 0x2500 && c <= 0x257f;
+const isHStrokeCode = (c: number) =>
+  c === 0x2500 || c === 0x2501 || c === 0x2504 || c === 0x2505 ||
+  c === 0x2508 || c === 0x2509 || c === 0x254c || c === 0x254d ||
+  c === 0x2550 || c === 0x2574 || c === 0x2576;
+/** True when text[from..to) is pure line art — box-drawing plus the ASCII
+ *  art set - = _ + — i.e. a border or rule run that should be a hairline. */
+const isLineArtRun = (text: string, from: number, to: number): boolean => {
+  for (let c = from; c < to; c++) {
+    const code = text.charCodeAt(c);
+    if (!isBoxDrawingCode(code) && code !== 45 && code !== 61 && code !== 95 && code !== 43) {
+      return false;
+    }
+  }
+  return true;
+};
+
 // ── Glyph atlas ('glyph' mode) ──
 // At ~1.25px per column a glyph is NOT a readable letter, and pretending
 // otherwise is the trap. What actually reproduces the look of text is INK
@@ -1035,7 +1061,14 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               // and characters outside the atlas (accents, CJK, symbols) — the
               // last of which hold their column rather than leaving a hole.
               ctx.fillStyle = tc;
-              ctx.fillRect(x, y, markW, cellH);
+              // A horizontal stroke is a rule, not a filled cell. Box
+              // characters reach this branch in every mode, so without this
+              // every diagram border rendered as a slab.
+              if (isHStrokeCode(code)) {
+                ctx.fillRect(x, y + Math.max(0, (cellH - 1) / 2), charW, Math.min(cellH, 1));
+              } else {
+                ctx.fillRect(x, y, markW, cellH);
+              }
             }
           }
           ctx.globalAlpha = priorAlpha;
@@ -1112,7 +1145,14 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             const x = left + Math.min(run, COLS) * charW;
             const w = Math.max(charW, (Math.min(end, COLS) - Math.min(run, COLS)) * charW);
             use(runColor);
-            ctx.fillRect(x, y, w, h);
+            // A border or rule run draws as a hairline. Length-gated at 3 so
+            // ordinary hyphens and equals signs in prose and code never thin
+            // out — only a genuine run of line art does.
+            if (end - run >= 3 && isLineArtRun(text, run, end)) {
+              ctx.fillRect(x, y + Math.max(0, (h - 0.9) / 2), w, Math.min(h, 0.9));
+            } else {
+              ctx.fillRect(x, y, w, h);
+            }
             run = -1;
           };
           for (let c = startChar; c <= limit; c++) {

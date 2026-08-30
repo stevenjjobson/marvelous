@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ChevronDown, Copy, FileText, FolderOpen, GitBranch, GitCommit, Minus, Plus, RefreshCw, Terminal, X } from 'lucide-react';
+import { ChevronUp, Copy, FileText, FolderOpen, GitBranch, GitCommit, Minus, Plus, RefreshCw, Terminal, X } from 'lucide-react';
 import { invoke as invokeCmd } from '@tauri-apps/api/core';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
@@ -58,7 +58,7 @@ Click for history, right-click for more`}
             ●{git.uncommitted_count}
           </span>
         )}
-        <ChevronDown size={11} />
+        <ChevronUp size={11} />
       </button>
       <button
         onClick={() => setRecordingMode(git.repo_root, mode === 'record' ? 'manual' : 'record')}
