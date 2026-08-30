@@ -24,7 +24,17 @@ export function GitBadge() {
   const refreshGit = useWorkspaceStore((s) => s.refreshGit);
 
   const git = workspace?.git ?? null;
-  if (!git) return null;
+  if (!workspace) return null;
+  if (!git) {
+    return (
+      <span
+        className="h-full px-2 flex items-center shrink-0 text-[var(--color-text-muted)] bg-[var(--color-bg-primary)]"
+        title="This folder is not a git repository — version history is unavailable. Marvelous never creates one for you."
+      >
+        no git
+      </span>
+    );
+  }
 
   // Whether Marvelous commits your saves here is otherwise invisible until you
   // open the save panel — and "Just save" is the right answer for a repo that
@@ -35,7 +45,7 @@ export function GitBadge() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="flex items-center gap-1.5 self-stretch -my-1.5 -ml-3 px-3 py-1.5 text-[10px] cursor-pointer transition-colors bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+        className="h-full px-2 flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
         onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY }); }}
         title={`Git repository at ${git.repo_root}
 ${modeBlurb(mode)}

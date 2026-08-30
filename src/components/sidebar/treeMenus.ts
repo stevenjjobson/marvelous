@@ -302,6 +302,27 @@ export function rootMenuItems(rootPath: string): ContextMenuItem[] {
   ];
 }
 
+/** Right-click on empty space in the EXPLORER tree.
+ *
+ *  Deliberately not the workspace root menu. Explorer shows three roots at
+ *  once — Favorites, Home, This PC — so "New note here" has no unambiguous
+ *  target, and inferring one from whatever was last clicked would make the
+ *  destination depend on invisible state. Creation stays on folder rows, where
+ *  the target is the row you right-clicked. What is left is tree-level. */
+export function explorerRootMenuItems(homeDir: string | null): ContextMenuItem[] {
+  const ws = useWorkspaceStore.getState();
+  return [
+    { label: 'Collapse all and refresh', icon: FolderOpen, action: () => ws.collapseExplorer() },
+    ...(homeDir
+      ? [
+          { label: '', action: () => {}, divider: true } as ContextMenuItem,
+          { label: 'Open home folder', icon: FolderOpen, action: () => void invoke('reveal_in_explorer', { path: homeDir }) },
+          { label: 'Open home in terminal', icon: Terminal, action: () => void invoke('open_in_shell', { path: homeDir }) },
+        ]
+      : []),
+  ];
+}
+
 /** THE menu builder — every right-click in either tree resolves through here. */
 export function treeMenuItems(tree: TreeKind, path: string, isDir: boolean, hasChildren?: boolean): ContextMenuItem[] {
   return isDir ? folderItems(tree, path, hasChildren) : fileItems(tree, path);

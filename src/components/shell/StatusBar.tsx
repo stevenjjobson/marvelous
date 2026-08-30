@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Keyboard, PanelLeftClose, PanelLeftOpen, Save as SaveIcon } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
@@ -12,6 +12,7 @@ function languageLabel(path: string): string {
   return codeLanguageDescriptionForPath(path)?.name ?? 'code';
 }
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { GitBadge } from '../git/GitBadge';
 import { persistConfigPatch } from '../../lib/config';
 import { THEMES } from '../../lib/themes';
 import type { ThemeName } from '../../lib/types';
@@ -135,6 +136,7 @@ export function StatusBar() {
   const setTheme = useAppStore((s) => s.setTheme);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
+  const setSavePanelOpen = useEditorStore((s) => s.setSavePanelOpen);
 
   const active = tabs.find((t) => t.path === activeTabPath) ?? null;
   // Newline count without allocating a per-line array (runs per keystroke).
@@ -200,6 +202,7 @@ export function StatusBar() {
           </span>
         </button>
       )}
+      <GitBadge />
       {active ? (
         <>
           <span className="truncate" title={active.path}>
@@ -221,6 +224,16 @@ export function StatusBar() {
         </>
       ) : (
         <span className="truncate">{workspace ? workspace.name : 'No file open'}</span>
+      )}
+      {active && !active.viewerKind && active.dirty && (
+        <button
+          onClick={() => setSavePanelOpen(true)}
+          title="Save this file — Ctrl+S"
+          className="h-full px-2 flex items-center gap-1 shrink-0 cursor-pointer transition-colors text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)]"
+        >
+          <SaveIcon size={11} />
+          Save
+        </button>
       )}
       <div className="flex-1" />
       <select

@@ -6,7 +6,7 @@ import {
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
-import { treeMenuItems } from './treeMenus';
+import { explorerRootMenuItems, treeMenuItems } from './treeMenus';
 import type { DirEntry } from '../../lib/types';
 
 type OnContext = (x: number, y: number, path: string, isDir: boolean, hasChildren?: boolean) => void;
@@ -28,7 +28,7 @@ export function ExplorerTree() {
   const children = useWorkspaceStore((s) => s.explorerChildren);
   const drives = useWorkspaceStore((s) => s.drives);
   const favorites = useWorkspaceStore((s) => s.favorites);
-  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean; isRoot?: boolean } | null>(null);
 
   useEffect(() => {
     void ensureHomeLoaded();
@@ -43,7 +43,14 @@ export function ExplorerTree() {
   const onContext: OnContext = (x, y, path, isDir, hasChildren) => setCtx({ x, y, path, isDir, hasChildren });
 
   return (
-    <div className="overflow-y-auto flex-1 py-1">
+    <div
+      className="overflow-y-auto flex-1 py-1"
+      onContextMenu={(e) => {
+        // Rows stopPropagation, so reaching here is genuinely empty space.
+        e.preventDefault();
+        setCtx({ x: e.clientX, y: e.clientY, path: homeDir, isDir: true, isRoot: true });
+      }}
+    >
       {favorites.length > 0 && (
         <Section icon={<Star size={11} className="text-[var(--color-warning)]" />} label="Favorites">
           {favorites.map((path) => (
@@ -70,7 +77,7 @@ export function ExplorerTree() {
       </Section>
 
       {ctx && (
-        <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={treeMenuItems('explorer', ctx.path, ctx.isDir, ctx.hasChildren)} />
+        <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={ctx.isRoot ? explorerRootMenuItems(homeDir) : treeMenuItems('explorer', ctx.path, ctx.isDir, ctx.hasChildren)} />
       )}
     </div>
   );
@@ -136,7 +143,7 @@ function ExplorerNode({
       <div>
         <button
           onClick={() => { void toggleExplorerDir(entry.path); }}
-          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path, true, kids !== undefined ? kids.length > 0 : undefined); }}
+          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContext(e.clientX, e.clientY, entry.path, true, kids !== undefined ? kids.length > 0 : undefined); }}
           style={pad}
           className="w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
           title={`${entry.path} — right-click for options`}
@@ -174,7 +181,7 @@ function ExplorerNode({
         if (selected && el) el.scrollIntoView({ block: 'nearest' });
       }}
       onClick={() => { void openFileInEditor(entry.path); }}
-      onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path, false); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContext(e.clientX, e.clientY, entry.path, false); }}
       style={pad}
       className={`w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] cursor-pointer select-none
         ${selected

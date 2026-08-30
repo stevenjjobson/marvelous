@@ -57,6 +57,8 @@ interface WorkspaceState {
   toggleExplorerDir: (path: string) => Promise<void>;
   /** Expand-only reveal: open every ancestor from the root down to dirPath. */
   expandExplorerTo: (dirPath: string) => Promise<void>;
+  /** Fold the Explorer back to its roots and drop the cached listings. */
+  collapseExplorer: () => void;
   setFavorites: (favorites: string[]) => void;
   addFavorite: (path: string) => void;
   removeFavorite: (path: string) => void;
@@ -248,6 +250,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   // Hydration path (main.tsx reads config.favorites) — no persist echo.
+  // Clearing the children cache alongside the expansion set makes this a
+  // refresh as well as a collapse: every folder re-reads from disk on its next
+  // expand, which is the only way to see what an agent wrote while the tree
+  // was sitting open. The home listing is kept so the tree does not blank out.
+  collapseExplorer: () => {
+    const home = get().homeDir;
+    const children = get().explorerChildren;
+    set({
+      expandedExplorerDirs: new Set<string>(),
+      explorerChildren: home && children[home] ? { [home]: children[home] } : {},
+    });
+  },
+
   setFavorites: (favorites) => set({ favorites }),
 
   addFavorite: (path) => {
