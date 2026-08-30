@@ -9,6 +9,26 @@ use crate::error::AppError;
 use crate::git::{self, CommitDetails, CommitOutcome, GitLogEntry, GitStatus};
 use crate::state::AppState;
 
+/// Cheap "is this in a repository, and where does it start?" probe for an
+/// ARBITRARY path — Explorer browses the whole filesystem, so most of what it
+/// lists is outside the workspace's repo, and the menus have to know.
+///
+/// Deliberately NOT git_status_for_path, which runs a full working-tree scan
+/// and would stall a context menu on a large repository. This walks up
+/// looking for a .git and stops. Unlike the workspace-keyed commands it never
+/// touches AppState, and a path outside any repo is None rather than an error.
+#[tauri::command]
+pub fn git_discover_root(path: String) -> Result<Option<String>, AppError> {
+    let p = std::path::PathBuf::from(&path);
+    if !p.exists() {
+        return Ok(None);
+    }
+    match git::open_repo(&p) {
+        Ok(repo) => Ok(repo.workdir().map(|w| w.to_string_lossy().to_string())),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Option-shaped status: None = workspace is not a git repo. The frontend
 /// keys the entire git surface (history panel, compare, revert) off this.
 #[tauri::command]

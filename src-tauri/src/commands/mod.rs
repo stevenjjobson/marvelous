@@ -1,4 +1,5 @@
 pub mod config_commands;
+pub mod file_ops;
 pub mod fs_commands;
 pub mod git_commands;
 pub mod outline_commands;

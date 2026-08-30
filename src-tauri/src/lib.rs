@@ -5,7 +5,7 @@ mod launch;
 mod state;
 
 use commands::{
-    config_commands, fs_commands, git_commands, outline_commands, watch_commands,
+    config_commands, file_ops, fs_commands, git_commands, outline_commands, watch_commands,
     workspace_commands,
 };
 
@@ -71,8 +71,15 @@ pub fn run() {
             fs_commands::reveal_in_explorer,
             fs_commands::open_path_default,
             fs_commands::open_in_shell,
+            file_ops::fs_create_file,
+            file_ops::fs_create_dir,
+            file_ops::fs_rename,
+            file_ops::fs_duplicate,
+            file_ops::fs_move,
+            file_ops::fs_trash,
             outline_commands::markdown_headings,
             watch_commands::watch_files,
+            git_commands::git_discover_root,
             git_commands::git_repo_status,
             git_commands::git_status_for_path,
             git_commands::git_repo_log,

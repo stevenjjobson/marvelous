@@ -73,8 +73,21 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
 #[tauri::command]
 pub fn save_file(path: String, content: String) -> Result<String, AppError> {
     let path_buf = PathBuf::from(&path);
-    if let Some(parent) = path_buf.parent() {
-        fs::create_dir_all(parent)?;
+    // Deliberately NOT create_dir_all. A tab left on a stale path after its
+    // folder was deleted or renamed would otherwise not fail here — it would
+    // recreate the folder and write the file back into it, silently undoing a
+    // recycle-bin delete. Failing is the correct outcome; the frontend closes
+    // tabs under a deleted path, and this is the backstop for whatever slips
+    // through. save_file_external keeps create_dir_all legitimately: its
+    // target comes from a Save As dialog the user just filled in.
+    match path_buf.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() && !parent.is_dir() => {
+            return Err(AppError::Validation(format!(
+                "The folder holding this file no longer exists: {}",
+                parent.to_string_lossy()
+            )));
+        }
+        _ => {}
     }
     write_atomic(&path_buf, &content)?;
     Ok(content)

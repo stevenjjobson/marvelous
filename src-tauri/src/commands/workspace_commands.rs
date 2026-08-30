@@ -106,15 +106,16 @@ fn walk(dir: &Path, depth: usize) -> Vec<FileNode> {
         }
         if path.is_dir() {
             let children = walk(&path, depth + 1);
-            // Prune folders that contain no displayable files anywhere.
-            if !children.is_empty() {
-                dirs.push(FileNode {
-                    name,
-                    path: path.to_string_lossy().to_string(),
-                    is_dir: true,
-                    children,
-                });
-            }
+            // Folders render whether or not they hold anything displayable.
+            // Pruning the empty ones hid a folder the user had just created —
+            // so the typo they wanted to fix was in a row that did not exist.
+            // It also hid asset folders, which are worth being able to reach.
+            dirs.push(FileNode {
+                name,
+                path: path.to_string_lossy().to_string(),
+                is_dir: true,
+                children,
+            });
         } else {
             let ext = path
                 .extension()
