@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import {
-  ChevronDown, ChevronRight, FileText, Folder, FolderOpen, FolderInput,
-  HardDrive, Home, Monitor, Star, StarOff,
+  ChevronDown, ChevronRight, FileText, Folder, FolderOpen,
+  HardDrive, Home, Monitor, Star,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
-import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
+import { UniversalContextMenu } from '../shared/UniversalContextMenu';
+import { treeMenuItems } from './treeMenus';
 import type { DirEntry } from '../../lib/types';
+
+type OnContext = (x: number, y: number, path: string, isDir: boolean) => void;
 
 /**
  * Explorer sidebar — Windows-Explorer facsimile in three sections:
@@ -26,7 +28,7 @@ export function ExplorerTree() {
   const children = useWorkspaceStore((s) => s.explorerChildren);
   const drives = useWorkspaceStore((s) => s.drives);
   const favorites = useWorkspaceStore((s) => s.favorites);
-  const [ctx, setCtx] = useState<{ x: number; y: number; path: string } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
 
   useEffect(() => {
     void ensureHomeLoaded();
@@ -38,35 +40,7 @@ export function ExplorerTree() {
 
   const rootEntries = children[homeDir] ?? [];
   const homeName = homeDir.split(/[\\/]/).filter(Boolean).pop() || homeDir;
-  const onContext = (x: number, y: number, path: string) => setCtx({ x, y, path });
-
-  const menuItems = (path: string): ContextMenuItem[] => {
-    const isFav = favorites.includes(path);
-    return [
-      {
-        label: 'Open as Workspace',
-        icon: FolderInput,
-        action: () => {
-          const ws = useWorkspaceStore.getState();
-          void ws.openWorkspace(path).then(() => {
-            ws.setSidebarMode('workspace');
-            void persistLastWorkspace(path);
-          });
-        },
-      },
-      isFav
-        ? {
-            label: 'Remove from Favorites',
-            icon: StarOff,
-            action: () => useWorkspaceStore.getState().removeFavorite(path),
-          }
-        : {
-            label: 'Add to Favorites',
-            icon: Star,
-            action: () => useWorkspaceStore.getState().addFavorite(path),
-          },
-    ];
-  };
+  const onContext: OnContext = (x, y, path, isDir) => setCtx({ x, y, path, isDir });
 
   return (
     <div className="overflow-y-auto flex-1 py-1">
@@ -96,7 +70,7 @@ export function ExplorerTree() {
       </Section>
 
       {ctx && (
-        <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={menuItems(ctx.path)} />
+        <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={treeMenuItems('explorer', ctx.path, ctx.isDir)} />
       )}
     </div>
   );
@@ -104,15 +78,6 @@ export function ExplorerTree() {
 
 function basename(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
-}
-
-async function persistLastWorkspace(path: string) {
-  try {
-    const current = await invoke<Record<string, unknown>>('load_config');
-    await invoke('save_config', { config: { ...current, last_workspace: path } });
-  } catch (err) {
-    console.error('Failed to persist last workspace:', err);
-  }
 }
 
 /** Collapsible section header + body. */
@@ -152,7 +117,7 @@ function ExplorerNode({
 }: {
   entry: DirEntry;
   depth: number;
-  onContext: (x: number, y: number, path: string) => void;
+  onContext: OnContext;
   icon?: 'drive';
 }) {
   const expanded = useWorkspaceStore((s) => s.expandedExplorerDirs);
@@ -171,7 +136,7 @@ function ExplorerNode({
       <div>
         <button
           onClick={() => { void toggleExplorerDir(entry.path); }}
-          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path); }}
+          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path, true); }}
           style={pad}
           className="w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
           title={`${entry.path} — right-click for options`}
@@ -209,6 +174,7 @@ function ExplorerNode({
         if (selected && el) el.scrollIntoView({ block: 'nearest' });
       }}
       onClick={() => { void openFileInEditor(entry.path); }}
+      onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, entry.path, false); }}
       style={pad}
       className={`w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] cursor-pointer select-none
         ${selected

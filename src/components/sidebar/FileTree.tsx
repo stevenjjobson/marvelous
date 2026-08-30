@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
-import { fileMenuItems, folderMenuItems } from './fileTreeMenus';
+import { treeMenuItems } from './treeMenus';
 import type { FileNode } from '../../lib/types';
 
 type OnContext = (x: number, y: number, path: string, isDir: boolean) => void;
@@ -77,7 +77,7 @@ export function FileTree() {
           x={ctx.x}
           y={ctx.y}
           onClose={() => setCtx(null)}
-          items={ctx.isDir ? folderMenuItems(ctx.path) : fileMenuItems(ctx.path)}
+          items={treeMenuItems('workspace', ctx.path, ctx.isDir)}
         />
       )}
     </div>

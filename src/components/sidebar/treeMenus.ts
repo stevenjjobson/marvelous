@@ -1,26 +1,30 @@
-// Context-menu item sets for the Workspace tree — files and folders get
-// SEPARATE lists rather than one list with conditionals, because the useful
-// actions genuinely differ (a folder has no version history; a file has no
-// children to create).
+// Context-menu item sets for BOTH sidebar trees.
 //
-// Kept out of FileTree.tsx so ExplorerTree can adopt the same sets later
-// without a second implementation.
+// Four lists — (workspace | explorer) × (file | folder) — composed from shared
+// pieces in ONE module so they cannot drift apart. The trees differ in exactly
+// one place: only Explorer folders offer "Open as Workspace", because that is
+// what Explorer is for.
 //
 // Phase A: non-destructive only. Rename / Delete / Duplicate / Move / New live
 // in Phase B, which needs backend commands and the path re-keying that makes
-// them safe against open tabs.
+// them safe against open tabs. Empty-space menus wait for that same phase —
+// their natural content IS New note / New folder, so building one now would
+// only mean restyling it later.
 
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Columns2, Copy, ExternalLink, FolderOpen, History, Star, StarOff } from 'lucide-react';
+import { Columns2, Copy, ExternalLink, FolderInput, FolderOpen, History, Star, StarOff } from 'lucide-react';
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
 import { basename } from '../../lib/path';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
 
+export type TreeKind = 'workspace' | 'explorer';
+
 /** Path relative to the open workspace root, or the absolute path when it sits
- *  outside (OS-opened guests) — never a broken half-relative string. */
+ *  outside (Explorer rows and OS-opened guests routinely do) — never a broken
+ *  half-relative string. */
 function relativeToWorkspace(path: string): string {
   const root = useWorkspaceStore.getState().workspace?.path;
   if (!root) return path;
@@ -72,37 +76,68 @@ async function compareWith(subjectPath: string): Promise<void> {
   }
 }
 
-/** Entries common to both menus, so the two lists can't drift apart. */
-function sharedItems(path: string): ContextMenuItem[] {
-  const isFav = useWorkspaceStore.getState().favorites.includes(path);
+const divider: ContextMenuItem = { label: '', action: () => {}, divider: true };
+
+/** Copy pair — the same two entries everywhere. Two flat rows rather than
+ *  Obsidian's submenu: UniversalContextMenu has no submenu support, and adding
+ *  one to hold two items is not worth it. */
+function copyItems(path: string): ContextMenuItem[] {
   return [
-    isFav
-      ? { label: 'Remove from Favorites', icon: StarOff, action: () => useWorkspaceStore.getState().removeFavorite(path) }
-      : { label: 'Add to Favorites', icon: Star, action: () => useWorkspaceStore.getState().addFavorite(path) },
-    { label: '', action: () => {}, divider: true },
-    // Two flat entries rather than Obsidian's submenu — UniversalContextMenu
-    // has no submenu support, and adding one to show two items is not worth it.
     { label: 'Copy path', icon: Copy, action: () => void navigator.clipboard.writeText(path) },
     { label: 'Copy relative path', icon: Copy, action: () => void navigator.clipboard.writeText(relativeToWorkspace(path)) },
-    { label: '', action: () => {}, divider: true },
-    { label: 'Show in system explorer', icon: ExternalLink, action: () => void invoke('reveal_in_explorer', { path }) },
   ];
 }
 
-export function fileMenuItems(path: string): ContextMenuItem[] {
+/** FOLDERS ONLY. workspaceStore documents `favorites` as pinned FOLDER paths
+ *  and ExplorerTree renders every one of them with is_dir: true — so a
+ *  favourited file becomes a row that shows a chevron and expands to nothing.
+ *  File bookmarks would need their own storage and their own render. */
+function favoriteItem(path: string): ContextMenuItem {
+  const isFav = useWorkspaceStore.getState().favorites.includes(path);
+  return isFav
+    ? { label: 'Remove from Favorites', icon: StarOff, action: () => useWorkspaceStore.getState().removeFavorite(path) }
+    : { label: 'Add to Favorites', icon: Star, action: () => useWorkspaceStore.getState().addFavorite(path) };
+}
+
+function openAsWorkspaceItem(path: string): ContextMenuItem {
+  return {
+    label: 'Open as Workspace',
+    icon: FolderInput,
+    action: () => {
+      const ws = useWorkspaceStore.getState();
+      // openWorkspaceAndRemember persists config.last_workspace, so the choice
+      // survives a restart the way picking a folder from the dialog does.
+      void ws.openWorkspaceAndRemember(path).then(() => ws.setSidebarMode('workspace'));
+    },
+  };
+}
+
+function fileItems(path: string): ContextMenuItem[] {
   return [
     { label: 'Open version history', icon: History, action: () => void openVersionHistory(path) },
     { label: 'Compare with…', icon: Columns2, action: () => void compareWith(path) },
-    { label: '', action: () => {}, divider: true },
-    ...sharedItems(path),
+    divider,
+    ...copyItems(path),
+    divider,
+    { label: 'Show in system explorer', icon: ExternalLink, action: () => void invoke('reveal_in_explorer', { path }) },
     { label: 'Open in default app', icon: ExternalLink, action: () => void invoke('open_path_default', { path }) },
   ];
 }
 
-export function folderMenuItems(path: string): ContextMenuItem[] {
+function folderItems(tree: TreeKind, path: string): ContextMenuItem[] {
   return [
+    // Explorer's whole purpose is finding a folder to work in; the workspace
+    // tree's is working in the one already open.
+    ...(tree === 'explorer' ? [openAsWorkspaceItem(path)] : []),
+    favoriteItem(path),
+    divider,
+    ...copyItems(path),
+    divider,
     { label: 'Open folder in system explorer', icon: FolderOpen, action: () => void invoke('reveal_in_explorer', { path }) },
-    { label: '', action: () => {}, divider: true },
-    ...sharedItems(path).filter((it) => it.label !== 'Show in system explorer'),
   ];
+}
+
+/** THE menu builder — every right-click in either tree resolves through here. */
+export function treeMenuItems(tree: TreeKind, path: string, isDir: boolean): ContextMenuItem[] {
+  return isDir ? folderItems(tree, path) : fileItems(path);
 }
