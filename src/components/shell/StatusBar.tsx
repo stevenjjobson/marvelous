@@ -137,6 +137,8 @@ export function StatusBar() {
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const setSavePanelOpen = useEditorStore((s) => s.setSavePanelOpen);
+  const cursor = useEditorStore((s) => s.cursor);
+  const editorMode = useEditorStore((s) => s.editorMode);
 
   const active = tabs.find((t) => t.path === activeTabPath) ?? null;
   // Newline count without allocating a per-line array (runs per keystroke).
@@ -213,6 +215,14 @@ export function StatusBar() {
           ) : (
             <>
               <span className="shrink-0">{label}</span>
+              {/* Preview renders no editor, so any caret still in the store
+                  belongs to whatever was last edited — not to this view. */}
+              {cursor && editorMode !== 'preview' && (
+                <span className="shrink-0 tabular-nums" title="Caret position — line and column">
+                  {'Ln ' + cursor.line + ', Col ' + cursor.col}
+                  {cursor.selected > 0 && ' (' + cursor.selected.toLocaleString() + ' selected)'}
+                </span>
+              )}
               <span className="shrink-0">{lineCount.toLocaleString()} lines</span>
               <span className="shrink-0">{charCount.toLocaleString()} chars</span>
               <span className="shrink-0" title="Estimated — Marvelous ships no tokenizer, so this approximates rather than counts">

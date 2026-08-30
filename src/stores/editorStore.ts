@@ -92,6 +92,11 @@ interface EditorState {
   // MarkdownEditor scroll tracker. ONLY OutlineBar should select this — it
   // derives the active-section highlight from it. Phase 14.3 Track 5b.
   editorTopLine: number;
+  /** Caret position in the active editor, 1-based, plus how much is selected.
+   *  Only meaningful while an editor is mounted — the status bar gates on that
+   *  rather than the store clearing it, so a preview-mode tab never shows a
+   *  caret that belongs to something else. */
+  cursor: { line: number; col: number; selected: number } | null;
   compareState: CompareState | null;
   /** Pre-transfer snapshots, keyed by tab path. Written on the FIRST
    *  hunk-apply of a compare session (slot existence IS the first-apply
@@ -122,6 +127,7 @@ interface EditorState {
   setHistoryOpen: (open: boolean) => void;
   setOutlineOpen: (open: boolean) => void;
   setEditorTopLine: (line: number) => void;
+  setCursor: (cursor: { line: number; col: number; selected: number } | null) => void;
   setCompareState: (state: CompareState | null) => void;
   clearCompare: () => void;
   /** Re-point an open tab after its file was renamed or moved. */
@@ -170,6 +176,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   historyOpen: false,
   outlineOpen: false,
   editorTopLine: 0,
+  cursor: null,
   compareState: null,
   preTransferSnapshots: {},
   savePanelOpen: false,
@@ -343,6 +350,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setHistoryOpen: (open) => set({ historyOpen: open }),
   setOutlineOpen: (open) => set({ outlineOpen: open }),
   setEditorTopLine: (line) => set({ editorTopLine: line }),
+  setCursor: (cursor) => set({ cursor }),
   setCompareState: (state) => set({ compareState: state }),
   // Closing the compare session ends the restore affordance's lifetime —
   // the snapshot goes with it (v1 undo ruling: scoped to the session).

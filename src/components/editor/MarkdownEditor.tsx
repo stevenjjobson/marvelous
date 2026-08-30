@@ -718,6 +718,29 @@ const editorTopLineTracker = EditorView.domEventHandlers({
   },
 });
 
+// Caret position for the status bar. An update listener rather than a DOM
+// handler because a caret moves for reasons no single event covers — typing,
+// clicking, arrow keys, find-next, a transaction from the transfer bar.
+//
+// Writes are gated on the value actually changing: updateListener fires on
+// nearly every interaction, and the status bar does not need to re-render for
+// a caret that stayed put.
+const cursorTracker = EditorView.updateListener.of((u) => {
+  if (!u.selectionSet && !u.docChanged && !u.viewportChanged && !u.focusChanged) return;
+  const sel = u.state.selection.main;
+  const line = u.state.doc.lineAt(sel.head);
+  const next = {
+    line: line.number,
+    col: sel.head - line.from + 1,
+    selected: sel.to - sel.from,
+  };
+  const s = useEditorStore.getState();
+  const cur = s.cursor;
+  if (!cur || cur.line !== next.line || cur.col !== next.col || cur.selected !== next.selected) {
+    s.setCursor(next);
+  }
+});
+
 // ── 2-char structure gutter (Phase 14.3 Track 5c) ──
 // A left-edge glyph per line showing its markdown structural role, read from the
 // lezer markdown tree that's ALREADY parsed client-side for syntax highlighting
@@ -2034,6 +2057,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       ...buildMarkdownExtensions(readOnly, language),
       ...(language === 'code' && codeLang?.path === activeTabPath ? [codeLang.ext] : []),
       editorTopLineTracker,
+      cursorTracker,
       ...(livePreview && language === 'markdown' ? livePreviewExtensions : []),
       // Minimap for all languages. Its geometry is honest now that DFD
       // layers are stripped at the tab boundary (the dominant distortion was
