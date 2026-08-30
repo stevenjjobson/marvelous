@@ -1,5 +1,7 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use tauri::State;
 
@@ -15,6 +17,58 @@ pub fn read_file(path: String) -> Result<String, AppError> {
     Ok(fs::read_to_string(&path)?)
 }
 
+/// Distinguishes concurrent temp files: two saves in flight at once must not
+/// share a scratch path, or one would rename the other's bytes into place.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Write a file so a concurrent READER never observes a partial one.
+///
+/// `fs::write` truncates the target and then fills it, so anything reading
+/// this path mid-save — an AI agent working the same folder, most often —
+/// sees an empty or half-written file. Writing a sibling scratch file and
+/// renaming over the target closes that window: rename is atomic within a
+/// volume, so a reader gets either the old bytes or the new ones, never a mix.
+///
+/// The scratch file is a SIBLING, not a system temp dir: rename across volumes
+/// is not atomic (and on Windows fails outright). Its `.tmp` extension keeps
+/// it out of the file tree, which lists FILE_EXTS only.
+fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{}.marvelous-{}-{}.tmp", name, std::process::id(), seq));
+
+    fs::write(&tmp, content)?;
+    // A fresh file gets default permissions, which would drop an exec bit the
+    // original carried — git.rs preserves filemode in the index, so losing it
+    // on disk would show up as a spurious mode change.
+    if let Ok(meta) = fs::metadata(path) {
+        let _ = fs::set_permissions(&tmp, meta.permissions());
+    }
+    // Rename over an existing file can fail transiently on Windows when
+    // something else holds a handle for a moment — OneDrive syncing, the
+    // search indexer, an AV scanner. Retrying briefly turns an intermittent
+    // save failure back into a save; a genuine error still surfaces after the
+    // last attempt.
+    let mut last = match fs::rename(&tmp, path) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    for backoff_ms in [20u64, 60, 150] {
+        std::thread::sleep(Duration::from_millis(backoff_ms));
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = e,
+        }
+    }
+    // Never leave scratch behind for the tree or git status to trip over.
+    let _ = fs::remove_file(&tmp);
+    Err(last.into())
+}
+
 /// Write a file exactly as the editor sends it and return the saved content.
 #[tauri::command]
 pub fn save_file(path: String, content: String) -> Result<String, AppError> {
@@ -22,7 +76,7 @@ pub fn save_file(path: String, content: String) -> Result<String, AppError> {
     if let Some(parent) = path_buf.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&path_buf, &content)?;
+    write_atomic(&path_buf, &content)?;
     Ok(content)
 }
 
@@ -33,7 +87,7 @@ pub fn save_file_external(path: String, content: String) -> Result<(), AppError>
     if let Some(parent) = path_buf.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&path_buf, &content)?;
+    write_atomic(&path_buf, &content)?;
     Ok(())
 }
 
