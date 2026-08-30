@@ -34,6 +34,9 @@ interface WorkspaceState {
    *  not probed yet; null = not a git repo. Event-driven refresh only —
    *  no polling timers (behaviour.md rule). */
   pinStatuses: Record<string, GitStatus | null>;
+  /** Which pinned folders are Obsidian vaults, keyed by pin path. Filled in
+   *  the same sweep as pinStatuses — one extra stat per pin. */
+  pinVaults: Record<string, boolean>;
   /** Per-repo recording mode, keyed by GitStatus.repo_root (worktrees key
    *  separately by design — each is its own deliberate choice). Absent key
    *  = not yet chosen; the save panel's tab defaults through
@@ -104,6 +107,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   favorites: [],
   pinnedWorkspaces: [],
   pinStatuses: {},
+  pinVaults: {},
   recordingModes: {},
   lastRecordingMode: null,
 
@@ -339,18 +343,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const entries = await Promise.all(
         pins.map(async (path) => {
           try {
-            const status = await invoke<GitStatus | null>('git_status_for_path', { path });
-            return [path, status] as const;
+            const [status, vault] = await Promise.all([
+              invoke<GitStatus | null>('git_status_for_path', { path }),
+              invoke<boolean>('is_obsidian_vault', { path }).catch(() => false),
+            ]);
+            return [path, status, vault] as const;
           } catch {
-            return [path, null] as const;
+            return [path, null, false] as const;
           }
         }),
       );
       // Full sweep REPLACES (prunes unpinned keys); scoped sweep merges.
+      const statuses = Object.fromEntries(entries.map(([p, st]) => [p, st]));
+      const vaults = Object.fromEntries(entries.map(([p, , v]) => [p, v]));
       set((state) => ({
-        pinStatuses: onlyContaining
-          ? { ...state.pinStatuses, ...Object.fromEntries(entries) }
-          : Object.fromEntries(entries),
+        pinStatuses: onlyContaining ? { ...state.pinStatuses, ...statuses } : statuses,
+        pinVaults: onlyContaining ? { ...state.pinVaults, ...vaults } : vaults,
       }));
     } finally {
       pinRefreshInFlight = false;

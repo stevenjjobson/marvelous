@@ -64,6 +64,7 @@ pub fn run() {
             workspace_commands::get_home_dir,
             workspace_commands::list_dir,
             workspace_commands::list_drives,
+            workspace_commands::is_obsidian_vault,
             fs_commands::read_file,
             fs_commands::save_file,
             fs_commands::save_file_external,

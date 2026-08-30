@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Folder, FolderOpen, GitBranch, PinOff, Plus, RefreshCw } from 'lucide-react';
+import { Folder, FolderOpen, GitBranch, Library, PinOff, Plus, RefreshCw } from 'lucide-react';
 import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { chooseFolder } from '../../lib/config';
@@ -14,23 +14,28 @@ import type { GitStatus } from '../../lib/types';
  *  and the hollow one was the least legible thing in the bar. The shape now
  *  carries the kind and the colour carries the state, so a glance answers both
  *  questions instead of neither. */
-function StateGlyph({ status }: { status: GitStatus | null | undefined }) {
-  if (!status) {
-    return <Folder size={11} className="shrink-0 text-[var(--color-text-secondary)]" aria-hidden />;
-  }
-  return (
-    <GitBranch
-      size={11}
-      className={`shrink-0 ${status.is_clean ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]'}`}
-      aria-hidden
-    />
-  );
+function StateGlyph({ status, isVault }: { status: GitStatus | null | undefined; isVault?: boolean }) {
+  // Colour is the same in every case, so the two axes stay independent: a
+  // coloured glyph means tracked, a neutral one means not.
+  const tone = !status
+    ? 'text-[var(--color-text-secondary)]'
+    : status.is_clean
+      ? 'text-[var(--color-success)]'
+      : 'text-[var(--color-warning)]';
+  // A vault takes the shape even when it is also a repository — being a vault
+  // is the more useful thing to know at a glance, and the colour has already
+  // said whether git is watching it. Every combination stays distinguishable:
+  // coloured library = tracked vault, coloured branch = repo that is not a
+  // vault, neutral folder = plain untracked folder.
+  const Icon = isVault ? Library : status ? GitBranch : Folder;
+  return <Icon size={11} className={`shrink-0 ${tone}`} aria-hidden />;
 }
 
-function monitorTitle(path: string, status: GitStatus | null | undefined): string {
-  if (!status) return `${path} — not a git repo`;
+function monitorTitle(path: string, status: GitStatus | null | undefined, isVault?: boolean): string {
+  const kind = isVault ? ' (Obsidian vault)' : '';
+  if (!status) return `${path}${kind} — not a git repo`;
   // (worktree) makes two worktrees of one repo read as distinct monitors.
-  return `${path} — ${status.branch}${status.is_worktree ? ' (worktree)' : ''}, ${
+  return `${path}${kind} — ${status.branch}${status.is_worktree ? ' (worktree)' : ''}, ${
     status.is_clean ? 'clean' : `${status.uncommitted_count} uncommitted`
   }`;
 }
@@ -45,6 +50,7 @@ function monitorTitle(path: string, status: GitStatus | null | undefined): strin
 export function WorkspacePins() {
   const pins = useWorkspaceStore((s) => s.pinnedWorkspaces);
   const pinStatuses = useWorkspaceStore((s) => s.pinStatuses);
+  const pinVaults = useWorkspaceStore((s) => s.pinVaults);
   const workspace = useWorkspaceStore((s) => s.workspace);
   const openWorkspaceAndRemember = useWorkspaceStore((s) => s.openWorkspaceAndRemember);
   const addPinnedWorkspace = useWorkspaceStore((s) => s.addPinnedWorkspace);
@@ -66,7 +72,7 @@ export function WorkspacePins() {
         return (
           <button
             key={path}
-            title={monitorTitle(path, pinStatuses[path])}
+            title={monitorTitle(path, pinStatuses[path], pinVaults[path])}
             onClick={() => { if (!active) void openWorkspaceAndRemember(path); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
             className={`flex items-center gap-1.5 px-2 pt-0.5 pb-1 text-[12px] whitespace-nowrap cursor-pointer transition-colors border-b-2
@@ -81,7 +87,7 @@ export function WorkspacePins() {
                 : 'border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border)]'
               }`}
           >
-            <StateGlyph status={pinStatuses[path]} />
+            <StateGlyph status={pinStatuses[path]} isVault={pinVaults[path]} />
             {basename(path)}
           </button>
         );

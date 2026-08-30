@@ -213,6 +213,17 @@ pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, AppError> {
 
 /// Available drive roots, for the Explorer's "This PC" section. Windows:
 /// probe A:..Z:. Elsewhere: the filesystem root.
+/// True when this folder is an Obsidian vault. Identified the way Obsidian
+/// itself identifies one — a .obsidian config directory at the folder root —
+/// so it needs no heuristics and stays correct for a vault that has never
+/// been opened here.
+///
+/// One stat, cheap enough to run per pin on every refresh sweep.
+#[tauri::command]
+pub fn is_obsidian_vault(path: String) -> Result<bool, AppError> {
+    Ok(std::path::PathBuf::from(&path).join(".obsidian").is_dir())
+}
+
 #[tauri::command]
 pub fn list_drives() -> Vec<DirEntry> {
     #[cfg(target_os = "windows")]
