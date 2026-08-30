@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
-import { treeMenuItems } from './treeMenus';
+import { rootMenuItems, treeMenuItems } from './treeMenus';
 import type { FileNode } from '../../lib/types';
 
 type OnContext = (x: number, y: number, path: string, isDir: boolean, hasChildren?: boolean) => void;
@@ -22,7 +22,8 @@ function TreeNode({ node, depth, onContext }: { node: FileNode; depth: number; o
       <div>
         <button
           onClick={() => toggleDir(node.path)}
-          onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, node.path, true, node.children.length > 0); }}
+          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContext(e.clientX, e.clientY, node.path, true, node.children.length > 0); }}
+          title={node.name}
           style={pad}
           className="w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer select-none"
         >
@@ -39,7 +40,8 @@ function TreeNode({ node, depth, onContext }: { node: FileNode; depth: number; o
   return (
     <button
       onClick={() => { void openFileInEditor(node.path); }}
-      onContextMenu={(e) => { e.preventDefault(); onContext(e.clientX, e.clientY, node.path, false); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContext(e.clientX, e.clientY, node.path, false); }}
+      title={node.name}
       style={pad}
       className={`w-full flex items-center gap-1.5 py-1 pr-2 text-[11px] cursor-pointer select-none
         ${selected
@@ -56,28 +58,48 @@ function TreeNode({ node, depth, onContext }: { node: FileNode; depth: number; o
 
 export function FileTree() {
   const tree = useWorkspaceStore((s) => s.tree);
+  const workspace = useWorkspaceStore((s) => s.workspace);
   // Lifted rather than per-node so only one menu can ever be open, and so the
   // recursive TreeNode stays a pure row renderer.
-  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean; isRoot?: boolean } | null>(null);
   const onContext: OnContext = (x, y, path, isDir, hasChildren) => setCtx({ x, y, path, isDir, hasChildren });
 
   if (tree.length === 0) {
     return (
-      <div className="p-3 text-[10px] text-[var(--color-text-muted)] italic">
+      <div
+        className="flex-1 p-3 text-[10px] text-[var(--color-text-muted)] italic"
+        onContextMenu={(e) => {
+          if (!workspace) return;
+          e.preventDefault();
+          setCtx({ x: e.clientX, y: e.clientY, path: workspace.path, isDir: true, isRoot: true });
+        }}
+      >
         No markdown files found in this folder.
+        <div className="not-italic mt-1 text-[var(--color-text-muted)]">Right-click here to add one.</div>
+        {ctx && (
+          <UniversalContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)} items={rootMenuItems(ctx.path)} />
+        )}
       </div>
     );
   }
 
   return (
-    <div className="overflow-y-auto flex-1 py-1">
+    <div
+      className="overflow-y-auto flex-1 py-1"
+      onContextMenu={(e) => {
+        // Rows stopPropagation, so reaching here means genuinely empty space.
+        if (!workspace) return;
+        e.preventDefault();
+        setCtx({ x: e.clientX, y: e.clientY, path: workspace.path, isDir: true, isRoot: true });
+      }}
+    >
       {tree.map((n) => <TreeNode key={n.path} node={n} depth={0} onContext={onContext} />)}
       {ctx && (
         <UniversalContextMenu
           x={ctx.x}
           y={ctx.y}
           onClose={() => setCtx(null)}
-          items={treeMenuItems('workspace', ctx.path, ctx.isDir, ctx.hasChildren)}
+          items={ctx.isRoot ? rootMenuItems(ctx.path) : treeMenuItems('workspace', ctx.path, ctx.isDir, ctx.hasChildren)}
         />
       )}
     </div>

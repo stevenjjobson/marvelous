@@ -17,7 +17,7 @@ import { Columns2, Copy, CopyPlus, ExternalLink, FilePlus, FolderInput, FolderOp
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
-import { basename, isInside, normalizePath } from '../../lib/path';
+import { basename, dirname, isInside, normalizePath } from '../../lib/path';
 import { resolveRecordingMode } from '../../lib/recording';
 import { createFolder, createNote, duplicateFile, moveFile, renameEntry, trashFile } from '../../lib/file-ops';
 import { useDialogStore } from '../../stores/dialogStore';
@@ -166,21 +166,12 @@ function askName(title: string, initialValue: string, confirmLabel: string, run:
   });
 }
 
-function renameItem(path: string, hasChildren: boolean | undefined, isDir: boolean): ContextMenuItem {
+function renameItem(path: string): ContextMenuItem {
   // A folder is renameable only while empty. hasChildren is a reliable NO
   // when true; false is inconclusive, because the tree lists only displayable
   // files — a folder of images looks childless here and is not empty. So a
   // known-populated folder is greyed out with a reason, and everything else
   // is offered with the backend as the authority.
-  if (isDir && hasChildren) {
-    return {
-      label: 'Rename…',
-      icon: PenLine,
-      action: () => {},
-      disabled: true,
-      disabledReason: 'Marvelous renames a folder only while it is empty. Use the system file manager for anything more.',
-    };
-  }
   return {
     label: 'Rename…',
     icon: PenLine,
@@ -215,7 +206,7 @@ function fileItems(tree: TreeKind, path: string): ContextMenuItem[] {
   return [
     ...historyItems(tree, path),
     divider,
-    renameItem(path, undefined, false),
+    renameItem(path),
     { label: 'Duplicate', icon: CopyPlus, action: () => void duplicateFile(path) },
     {
       label: 'Move to…',
@@ -258,7 +249,13 @@ function recordingItems(path: string): ContextMenuItem[] {
 }
 
 async function pickFolderAndMove(path: string): Promise<void> {
-  const picked = await openDialog({ directory: true, title: 'Move to…' });
+  const picked = await openDialog({
+    directory: true,
+    title: 'Move to…',
+    // Without this the picker opens wherever it was last used, which is
+    // rarely near the file being moved.
+    defaultPath: dirname(path) || undefined,
+  });
   if (typeof picked !== 'string' || !picked) return;
   try {
     await moveFile(path, picked);
@@ -274,7 +271,13 @@ function folderItems(tree: TreeKind, path: string, hasChildren?: boolean): Conte
     // tree's is working in the one already open.
     { label: 'New note', icon: FilePlus, action: () => askName('New note', 'Untitled.md', 'Create', (name) => createNote(path, name)) },
     { label: 'New folder', icon: FolderPlus, action: () => askName('New folder', 'New folder', 'Create', (name) => createFolder(path, name)) },
-    renameItem(path, hasChildren, true),
+    // Offered only when the folder can actually take it. hasChildren is a
+    // one-directional signal: true means definitely not empty, false proves
+    // nothing, because the tree lists only displayable files and a folder of
+    // images looks childless. So a known-populated folder simply has no entry,
+    // and everything else defers to the backend, which checks the real thing
+    // at the moment of the operation.
+    ...(hasChildren ? [] : [renameItem(path)]),
     divider,
     ...(tree === 'explorer' ? [openAsWorkspaceItem(path)] : []),
     favoriteItem(path),
@@ -284,6 +287,18 @@ function folderItems(tree: TreeKind, path: string, hasChildren?: boolean): Conte
     divider,
     { label: 'Open folder in system explorer', icon: FolderOpen, action: () => void invoke('reveal_in_explorer', { path }) },
     { label: 'Open in terminal', icon: Terminal, action: () => void invoke('open_in_shell', { path }) },
+  ];
+}
+
+/** Right-click on empty tree space. The workspace root has no row of its own,
+ *  so without this there is no way to create anything at the top level. */
+export function rootMenuItems(rootPath: string): ContextMenuItem[] {
+  return [
+    { label: 'New note', icon: FilePlus, action: () => askName('New note', 'Untitled.md', 'Create', (name) => createNote(rootPath, name)) },
+    { label: 'New folder', icon: FolderPlus, action: () => askName('New folder', 'New folder', 'Create', (name) => createFolder(rootPath, name)) },
+    divider,
+    { label: 'Open folder in system explorer', icon: FolderOpen, action: () => void invoke('reveal_in_explorer', { path: rootPath }) },
+    { label: 'Open in terminal', icon: Terminal, action: () => void invoke('open_in_shell', { path: rootPath }) },
   ];
 }
 

@@ -252,10 +252,17 @@ pub fn reveal_in_explorer(path: String) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
         let native_path = path_buf.to_string_lossy().replace('/', "\\");
-        std::process::Command::new("explorer")
-            .args(["/select,", &native_path])
-            .spawn()
-            .ok();
+        if path_buf.is_dir() {
+            // /select, on a folder opens its PARENT with the folder
+            // highlighted, which reads as having opened the wrong thing.
+            // A folder is opened; only a file is revealed within its parent.
+            std::process::Command::new("explorer").arg(&native_path).spawn().ok();
+        } else {
+            std::process::Command::new("explorer")
+                .args(["/select,", &native_path])
+                .spawn()
+                .ok();
+        }
     }
     #[cfg(target_os = "macos")]
     {
