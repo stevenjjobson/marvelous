@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { stripDfdLayers } from '../lib/dfd';
+import { basename } from '../lib/path';
 import type { EditorMode, EditorTab } from '../lib/types';
 
 /** Editor language for a file path — the axis `buildMarkdownExtensions`
@@ -27,6 +28,14 @@ export function viewerKindForPath(path: string): 'pdf' | 'html' | null {
   if (/\.pdf$/i.test(path)) return 'pdf';
   if (/\.html?$/i.test(path)) return 'html';
   return null;
+}
+
+/** Tab title convention: markdown drops its extension (wikilink-style),
+ *  every other type keeps it visible. Beside viewerKindForPath because a
+ *  rename has to re-derive it, and the rule previously lived only in
+ *  open-file.ts where a re-key could not reach it. */
+export function tabTitleForPath(path: string): string {
+  return basename(path).replace(/.md$/i, '');
 }
 
 /** Single source of truth for mode availability per language — consumed by
@@ -115,12 +124,28 @@ interface EditorState {
   setEditorTopLine: (line: number) => void;
   setCompareState: (state: CompareState | null) => void;
   clearCompare: () => void;
+  /** Re-point an open tab after its file was renamed or moved. */
+  rekeyTab: (oldPath: string, newPath: string) => void;
   snapshotPreTransfer: (path: string, content: string, wasDirty: boolean) => void;
   restorePreTransfer: (path: string) => void;
   setSavePanelOpen: (open: boolean) => void;
 }
 
 /** New snapshots map without `path` — shared by every clearing site. */
+/** Move a snapshot to its new key. dropSnapshot was the only mutator here,
+ *  and dropping on rename would lose an in-flight hunk transfer. */
+function renameSnapshot(
+  snaps: Record<string, { content: string; wasDirty: boolean }>,
+  oldPath: string,
+  newPath: string,
+): Record<string, { content: string; wasDirty: boolean }> {
+  if (!(oldPath in snaps)) return snaps;
+  const next = { ...snaps };
+  next[newPath] = next[oldPath];
+  delete next[oldPath];
+  return next;
+}
+
 function dropSnapshot(
   snaps: Record<string, { content: string; wasDirty: boolean }>,
   path: string | null,
@@ -189,6 +214,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeTabPath: newActive,
         preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
         ...modeOverrideFor(newActive, state.editorMode),
+      };
+    });
+  },
+
+  // ONE set(). EditorPane clears any compare whose path is not the active
+  // tab, so re-keying the tabs and the compare across two renders would drop
+  // the compare pane in between.
+  //
+  // Deliberately does NOT handle a rename that changes the tab's KIND
+  // (.md -> .pdf). viewerKind is structural — EditorPane branches on it — so
+  // a text buffer re-keyed onto a PDF path would be written over the PDF on
+  // the next save. lib/file-ops.ts checks for that and replaces the tab.
+  //
+  // diskContent and the external-change fields carry over untouched: a
+  // rename moves the bytes, it does not change them, so the watcher baseline
+  // is still correct at the new path.
+  rekeyTab: (oldPath, newPath) => {
+    set((state) => {
+      if (!state.tabs.some((t) => t.path === oldPath)) return {};
+      return {
+        tabs: state.tabs.map((t) =>
+          t.path === oldPath ? { ...t, path: newPath, title: tabTitleForPath(newPath) } : t,
+        ),
+        activeTabPath: state.activeTabPath === oldPath ? newPath : state.activeTabPath,
+        compareState:
+          state.compareState?.path === oldPath
+            ? { ...state.compareState, path: newPath }
+            : state.compareState,
+        preTransferSnapshots: renameSnapshot(state.preTransferSnapshots, oldPath, newPath),
       };
     });
   },
