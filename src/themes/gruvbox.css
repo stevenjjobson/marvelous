@@ -41,4 +41,6 @@
   --radius-lg: 8px;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.35);
+  --scrollbar-thumb: #504945; /* dark2 — the palette step above dark1 (border) */
+  --scrollbar-track: transparent;
 }

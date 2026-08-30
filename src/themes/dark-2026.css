@@ -41,4 +41,6 @@
   --radius-lg: 8px;
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --scrollbar-thumb: #474747; /* neutral midpoint — this theme has no upstream palette */
+  --scrollbar-track: transparent;
 }
