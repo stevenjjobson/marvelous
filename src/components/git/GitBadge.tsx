@@ -28,7 +28,7 @@ export function GitBadge() {
   if (!git) {
     return (
       <span
-        className="h-full px-2 flex items-center shrink-0 text-[var(--color-text-muted)] bg-[var(--color-bg-primary)]"
+        className="h-full px-1.5 flex items-center shrink-0 text-[var(--color-text-muted)]"
         title="This folder is not a git repository — version history is unavailable. Marvelous never creates one for you."
       >
         no git
@@ -45,7 +45,7 @@ export function GitBadge() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="h-full px-2 flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+        className="h-full px-1.5 flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
         onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY }); }}
         title={`Git repository at ${git.repo_root}
 ${modeBlurb(mode)}
@@ -58,8 +58,18 @@ Click for history, right-click for more`}
             ●{git.uncommitted_count}
           </span>
         )}
-        <span className="text-[var(--color-text-muted)]">{mode === 'record' ? 'versions' : 'manual'}</span>
         <ChevronDown size={11} />
+      </button>
+      <button
+        onClick={() => setRecordingMode(git.repo_root, mode === 'record' ? 'manual' : 'record')}
+        title={`${modeBlurb(mode)}
+Click to switch.`}
+        className="h-full px-1.5 flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+      >
+        <span className="text-[var(--color-text-muted)]">Versions:</span>
+        <span className={mode === 'record' ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-text-muted)]'}>
+          {mode === 'record' ? 'on' : 'off'}
+        </span>
       </button>
       {open && <RepoHistoryOverlay git={git} mode={mode} onClose={() => setOpen(false)} />}
       {ctx && (

@@ -202,7 +202,6 @@ export function StatusBar() {
           </span>
         </button>
       )}
-      <GitBadge />
       {active ? (
         <>
           <span className="truncate" title={active.path}>
@@ -225,17 +224,18 @@ export function StatusBar() {
       ) : (
         <span className="truncate">{workspace ? workspace.name : 'No file open'}</span>
       )}
+      <div className="flex-1" />
+      <GitBadge />
       {active && !active.viewerKind && active.dirty && (
         <button
           onClick={() => setSavePanelOpen(true)}
           title="Save this file — Ctrl+S"
-          className="h-full px-2 flex items-center gap-1 shrink-0 cursor-pointer transition-colors text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)]"
+          className="h-full px-1.5 flex items-center gap-1 shrink-0 cursor-pointer transition-colors text-[var(--color-warning)] hover:bg-[var(--color-bg-hover)]"
         >
           <SaveIcon size={11} />
           Save
         </button>
       )}
-      <div className="flex-1" />
       <select
         value={theme}
         onChange={(e) => {

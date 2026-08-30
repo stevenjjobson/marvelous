@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { persistConfigPatch } from '../lib/config';
-import { isInside } from '../lib/path';
+import { isInside, normalizePath } from '../lib/path';
 import type { DirEntry, FileNode, GitStatus, MarkdownFileEntry, RecordingMode, WorkspaceInfo } from '../lib/types';
 
 export type SidebarMode = 'workspace' | 'explorer';
@@ -57,6 +57,8 @@ interface WorkspaceState {
   toggleExplorerDir: (path: string) => Promise<void>;
   /** Expand-only reveal: open every ancestor from the root down to dirPath. */
   expandExplorerTo: (dirPath: string) => Promise<void>;
+  /** Expand every ancestor from the workspace root down to dirPath. */
+  expandWorkspaceTo: (dirPath: string) => void;
   /** Fold the Explorer back to its roots and drop the cached listings. */
   collapseExplorer: () => void;
   setFavorites: (favorites: string[]) => void;
@@ -254,6 +256,25 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   // refresh as well as a collapse: every folder re-reads from disk on its next
   // expand, which is the only way to see what an agent wrote while the tree
   // was sitting open. The home listing is kept so the tree does not blank out.
+  // Ancestors are derived by walking UP the path string rather than rebuilt
+  // from the root downward: the tree's node paths come from the Rust walker,
+  // and a reconstructed path that differs by a separator or by case would not
+  // match the Set entries the tree actually checks.
+  expandWorkspaceTo: (dirPath) => {
+    const root = get().workspace?.path;
+    if (!root || !isInside(dirPath, root)) return;
+    const rootLower = normalizePath(root).toLowerCase();
+    const next = new Set(get().expandedDirs);
+    let cur = normalizePath(dirPath);
+    while (cur.toLowerCase() !== rootLower && cur.length > rootLower.length) {
+      next.add(cur);
+      const cut = cur.lastIndexOf('\\');
+      if (cut <= 0) break;
+      cur = cur.slice(0, cut);
+    }
+    set({ expandedDirs: next });
+  },
+
   collapseExplorer: () => {
     const home = get().homeDir;
     const children = get().explorerChildren;

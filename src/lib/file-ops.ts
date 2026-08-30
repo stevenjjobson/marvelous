@@ -64,9 +64,23 @@ async function recordPathChange(from: string | null, to: string | null): Promise
   }
 }
 
+/** Make a just-created path visible. Creating something inside a collapsed
+ *  folder otherwise looks like nothing happened — the row exists, three levels
+ *  down, behind a chevron nobody opened. */
+async function revealInTrees(dirPath: string): Promise<void> {
+  const ws = useWorkspaceStore.getState();
+  ws.expandWorkspaceTo(dirPath);
+  // The Explorer's expansion loads each level from disk, so only pay for it
+  // when the Explorer is the tree actually on screen.
+  if (ws.sidebarMode === 'explorer') await ws.expandExplorerTo(dirPath);
+}
+
 export async function createNote(dir: string, name: string): Promise<string> {
   const path = await invoke<string>('fs_create_file', { dir, name, content: '' });
   await refreshAfter(path);
+  await revealInTrees(dir);
+  // Opening it selects the row and puts the caret in the editor, so the note
+  // is ready to type into rather than merely existing.
   await openFileByPath(path);
   return path;
 }
@@ -74,6 +88,9 @@ export async function createNote(dir: string, name: string): Promise<string> {
 export async function createFolder(dir: string, name: string): Promise<string> {
   const path = await invoke<string>('fs_create_dir', { dir, name });
   await refreshAfter(path);
+  // Expand the new folder itself, not just its parent — an empty folder that
+  // arrives collapsed gives no sign it was created.
+  await revealInTrees(path);
   return path;
 }
 
