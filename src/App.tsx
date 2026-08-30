@@ -40,11 +40,12 @@ function SidebarModeToggle() {
     <button
       onClick={onClick}
       title={title}
-      className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[10px] rounded-full cursor-pointer transition-colors
+      className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1 text-[10px] rounded-[var(--radius-sm)] cursor-pointer transition-colors
         ${active
-          // Plain tint is safe again — the sidebar is outlined now, not washed,
-          // so there is no accent-muted surface for this to dissolve into.
-          ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
+          // Flat: no fill, no container. The active mode is the one wearing the
+          // accent, which is all the distinction two options need — a filled
+          // pill made a panel switch look like the loudest control in the app.
+          ? 'text-[var(--color-accent)] font-medium'
           : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
         }`}
     >

@@ -68,7 +68,7 @@ export function WorkspacePins() {
             title={monitorTitle(path, pinStatuses[path])}
             onClick={() => { if (!active) void openWorkspaceAndRemember(path); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
-            className={`flex items-center gap-1.5 px-2.5 py-0.5 text-[12px] rounded-full whitespace-nowrap cursor-pointer transition-colors
+            className={`flex items-center gap-1.5 px-2 pt-0.5 pb-1 text-[12px] whitespace-nowrap cursor-pointer transition-colors border-b-2
               ${active
                 // Opaque chip + accent ring, not the muted tint: the header
                 // band now wears accent-muted itself, so the old chip would
@@ -76,8 +76,8 @@ export function WorkspacePins() {
                 // accent-on-dark text falls under 4:1 in some themes — an
                 // opaque bg-primary chip keeps the app's standard
                 // accent-on-primary contrast and still lifts off the band.
-                ? 'bg-[var(--color-bg-primary)] text-[var(--color-accent)] ring-1 ring-[var(--color-accent)] font-medium'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
+                ? 'border-[var(--color-accent)] text-[var(--color-accent)] font-medium'
+                : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:border-[var(--color-border)]'
               }`}
           >
             <StateDot status={pinStatuses[path]} />
@@ -90,7 +90,7 @@ export function WorkspacePins() {
           void chooseFolder('Pin a folder or repo').then((chosen) => { if (chosen) addPinnedWorkspace(chosen); });
         }}
         title="Pin a folder or repo to the header"
-        className="p-1 rounded-full shrink-0 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
+        className="p-1 rounded-[var(--radius-sm)] shrink-0 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
       >
         <Plus size={12} />
       </button>

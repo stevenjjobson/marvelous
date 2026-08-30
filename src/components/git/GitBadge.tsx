@@ -35,7 +35,7 @@ export function GitBadge() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="flex items-center gap-1 px-2 py-0.5 text-[10px] rounded-full cursor-pointer transition-colors bg-[var(--color-accent-muted)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/25"
+        className="flex items-center gap-1.5 self-stretch -my-1.5 -ml-3 px-3 py-1.5 text-[10px] cursor-pointer transition-colors bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
         onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY }); }}
         title={`Git repository at ${git.repo_root}
 ${modeBlurb(mode)}
@@ -155,7 +155,7 @@ function RepoHistoryOverlay({ git, mode, onClose }: { git: GitStatus; mode: Reco
               onClick={() => setRecordingMode(git.repo_root, mode === 'record' ? 'manual' : 'record')}
               title={`${modeBlurb(mode)}
 Click to switch.`}
-              className="flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full cursor-pointer transition-colors bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-active)] hover:text-[var(--color-text-primary)]"
+              className="flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-[var(--radius-sm)] cursor-pointer transition-colors bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-active)] hover:text-[var(--color-text-primary)]"
             >
               <GitCommit size={12} />
               {mode === 'record' ? 'Recording versions' : 'Just saving'}
