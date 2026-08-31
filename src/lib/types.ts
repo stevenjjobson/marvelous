@@ -54,10 +54,20 @@ export interface MarkdownFileEntry {
  *  BYTE offsets into the file as it was scanned, covering the stem alone. */
 export interface WikiRefSpan {
   line: number;
+  /** Inside a fenced block or inline code. Offered for update, never
+   *  pre-selected — a quoted example is usually meant to stay put, but that
+   *  is the reader's call, not the app's. */
+  inCode: boolean;
   offset: number;
   len: number;
   stem: string;
   context: string;
+}
+
+/** Mirror of Rust TextRewrite — the unsaved-buffer rewrite result. */
+export interface TextRewrite {
+  text: string;
+  replaced: number;
 }
 
 /** One referencing file and its occurrences (mirror of Rust WikiFileRefs).

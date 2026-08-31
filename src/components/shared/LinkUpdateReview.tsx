@@ -31,9 +31,13 @@ function LinkUpdateReviewModal() {
   const recordingModes = useWorkspaceStore((s) => s.recordingModes);
   const lastRecordingMode = useWorkspaceStore((s) => s.lastRecordingMode);
 
+  // Prose links start ticked; quoted ones do not. A `[[note]]` shown as an
+  // example is usually meant to stay put — but that is the reader's call, so
+  // it is offered rather than decided.
   const [chosen, setChosen] = useState<Set<string>>(
-    () => new Set(plan.files.map((f) => f.path)),
+    () => new Set(plan.files.filter((f) => f.refs.length > 0).map((f) => f.path)),
   );
+  const [chosenCode, setChosenCode] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LinkUpdateResult | null>(null);
 
@@ -42,11 +46,19 @@ function LinkUpdateReviewModal() {
     ? resolveRecordingMode(repoRoot, recordingModes, lastRecordingMode) === 'record'
     : false;
 
-  const selected = useMemo(
-    () => plan.files.filter((f) => chosen.has(f.path)),
-    [plan.files, chosen],
+  const choices = useMemo(
+    () =>
+      plan.files.map((file) => ({
+        file,
+        links: chosen.has(file.path),
+        codeLinks: chosenCode.has(file.path),
+      })),
+    [plan.files, chosen, chosenCode],
   );
-  const linkCount = selected.reduce((n, f) => n + f.refs.length, 0);
+  const linkCount = choices.reduce(
+    (n, c) => n + (c.links ? c.file.refs.length : 0) + (c.codeLinks ? c.file.codeRefs.length : 0),
+    0,
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -59,18 +71,22 @@ function LinkUpdateReviewModal() {
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, close]);
 
-  const toggle = (path: string) =>
-    setChosen((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
+  const toggler =
+    (set: typeof setChosen) =>
+    (path: string) =>
+      set((prev) => {
+        const next = new Set(prev);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        return next;
+      });
+  const toggle = toggler(setChosen);
+  const toggleCode = toggler(setChosenCode);
 
   const run = async () => {
-    if (busy || selected.length === 0) return;
+    if (busy || linkCount === 0) return;
     setBusy(true);
-    const outcome = await applyLinkUpdate(plan, selected, newStem);
+    const outcome = await applyLinkUpdate(plan, choices, newStem);
     // Anything skipped has to be said out loud — the whole point of the
     // review is that nothing changes without the operator seeing it.
     if (outcome.skipped.length > 0) {
@@ -124,35 +140,71 @@ function LinkUpdateReviewModal() {
 
             <ul className="flex flex-col gap-1.5 max-h-[220px] overflow-y-auto">
               {plan.files.map((f) => (
-                <li key={f.path}>
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={chosen.has(f.path)}
-                      onChange={() => toggle(f.path)}
-                      disabled={busy}
-                      className="mt-0.5 accent-[var(--color-accent)] cursor-pointer"
-                    />
-                    <span className="min-w-0 flex flex-col">
-                      <span className="text-[12px] text-[var(--color-text-primary)] truncate" title={f.path}>
-                        {f.title}
-                        <span className="ml-1.5 text-[10px] text-[var(--color-text-secondary)]">
-                          {f.refs.length === 1 ? '1 link' : `${f.refs.length} links`}
-                        </span>
-                        {f.tab === 'dirty' && (
-                          <span className="ml-1.5 text-[10px] text-[var(--color-warning)]">
-                            unsaved changes
+                <li key={f.path} className="flex flex-col gap-1">
+                  {f.refs.length > 0 && (
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={chosen.has(f.path)}
+                        onChange={() => toggle(f.path)}
+                        disabled={busy}
+                        className="mt-0.5 accent-[var(--color-accent)] cursor-pointer"
+                      />
+                      <span className="min-w-0 flex flex-col">
+                        <span className="text-[12px] text-[var(--color-text-primary)] truncate" title={f.path}>
+                          {f.title}
+                          <span className="ml-1.5 text-[10px] text-[var(--color-text-secondary)]">
+                            {f.refs.length === 1 ? '1 link' : `${f.refs.length} links`}
                           </span>
-                        )}
+                          {f.tab === 'dirty' && (
+                            <span className="ml-1.5 text-[10px] text-[var(--color-warning)]">
+                              unsaved changes
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className="text-[10px] text-[var(--color-text-secondary)] truncate"
+                          title={f.refs[0]?.context}
+                        >
+                          {f.refs[0]?.context}
+                        </span>
                       </span>
-                      <span
-                        className="text-[10px] text-[var(--color-text-secondary)] truncate"
-                        title={f.refs[0]?.context}
-                      >
-                        {f.refs[0]?.context}
+                    </label>
+                  )}
+
+                  {/* Quoted links, offered rather than decided. Indented under
+                      the note when it also has ordinary ones, so the default
+                      reads as "this note, minus its examples". */}
+                  {f.codeRefs.length > 0 && (
+                    <label
+                      className={`flex items-start gap-2 cursor-pointer ${f.refs.length > 0 ? 'pl-5' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={chosenCode.has(f.path)}
+                        onChange={() => toggleCode(f.path)}
+                        disabled={busy}
+                        className="mt-0.5 accent-[var(--color-accent)] cursor-pointer"
+                      />
+                      <span className="min-w-0 flex flex-col">
+                        <span className="text-[12px] truncate" title={f.path}>
+                          {f.refs.length === 0 && (
+                            <span className="text-[var(--color-text-primary)]">{f.title} </span>
+                          )}
+                          <span className="text-[10px] text-[var(--color-text-secondary)]">
+                            {f.codeRefs.length === 1 ? '1 link' : `${f.codeRefs.length} links`} in
+                            code — usually an example, left alone unless you say otherwise
+                          </span>
+                        </span>
+                        <span
+                          className="text-[10px] text-[var(--color-text-secondary)] truncate font-mono"
+                          title={f.codeRefs[0]?.context}
+                        >
+                          {f.codeRefs[0]?.context}
+                        </span>
                       </span>
-                    </span>
-                  </label>
+                    </label>
+                  )}
                 </li>
               ))}
             </ul>

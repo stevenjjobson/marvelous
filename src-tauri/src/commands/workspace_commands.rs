@@ -375,9 +375,13 @@ pub fn get_backlinks(state: State<AppState>, path: String) -> Result<Vec<Backlin
 /// FILE with no offsets, which answers "does anything link here" and nothing
 /// more. This reports every occurrence with the byte span of the name itself.
 #[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WikiRefSpan {
     /// 1-based, for display only.
     pub line: usize,
+    /// Inside a fenced block or inline code — offered for update, but never
+    /// pre-selected.
+    pub in_code: bool,
     /// Byte offset of the STEM within the file — not of the `[[`. Rewriting
     /// this span alone leaves any `|alias` and `#heading` untouched by
     /// construction, rather than by taking them apart and putting them back.
@@ -491,12 +495,19 @@ struct ScanHit {
     len: usize,
     stem: String,
     context: String,
+    /// Inside a fenced block or an inline code span. Reported rather than
+    /// dropped — see `scan_content`.
+    in_code: bool,
 }
 
 /// Every wikilink in `content` whose stem normalizes to `wanted`.
 ///
-/// Skips fenced blocks and inline code: rewriting a `[[note]]` that was quoted
-/// as an example is a corruption, not an update.
+/// Links inside a fenced block or an inline code span are FLAGGED, not
+/// dropped. Rewriting a `[[note]]` someone quoted as an example is usually a
+/// corruption rather than an update — but "usually" is the operator's call to
+/// make, and silently declining to update something is the same failure as
+/// silently updating it: the app decided alone and did not say so. The review
+/// surfaces them unticked (operator ruling 2026-08-31).
 fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
     let mut hits = Vec::new();
     let mut fence: Option<(char, usize)> = None;
@@ -508,20 +519,23 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
         let base = line_start;
         line_start += raw.len();
 
+        let fenced = fence.is_some();
         if let Some((fc, fnum)) = fence {
+            // The marker line itself is never content, whichever way it turns.
             if let Some((c, n)) = fence_marker(line) {
                 if c == fc && n >= fnum {
                     fence = None;
                 }
+                continue;
             }
-            continue;
-        }
-        if let Some(marker) = fence_marker(line) {
+        } else if let Some(marker) = fence_marker(line) {
             fence = Some(marker);
             continue;
         }
 
-        let code = inline_code_ranges(line);
+        // Inside a fence the whole line is code, so there is nothing finer to
+        // work out.
+        let code = if fenced { Vec::new() } else { inline_code_ranges(line) };
         let mut k = 0usize;
         while let Some(open_rel) = line[k..].find("[[") {
             let open = k + open_rel;
@@ -530,9 +544,7 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
             };
             let close = open + 2 + close_rel;
             k = close + 2;
-            if code.iter().any(|&(s, e)| open >= s && open < e) {
-                continue;
-            }
+            let in_code = fenced || code.iter().any(|&(s, e)| open >= s && open < e);
             let inner = &line[open + 2..close];
             // The TS pattern excludes ']' from both halves; a stray one means
             // this is not a wikilink.
@@ -552,6 +564,7 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
                 len: stem.len(),
                 stem: stem.to_string(),
                 context: line.trim().chars().take(200).collect(),
+                in_code,
             });
         }
     }
@@ -600,6 +613,7 @@ pub fn get_wikilink_refs(
             .into_iter()
             .map(|hit| WikiRefSpan {
                 line: hit.line,
+                in_code: hit.in_code,
                 offset: hit.offset,
                 len: hit.len,
                 stem: hit.stem,
@@ -617,6 +631,56 @@ pub fn get_wikilink_refs(
         });
     }
     Ok(out)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TextRewrite {
+    pub text: String,
+    pub replaced: usize,
+}
+
+/// Rewrite links in TEXT rather than in a file — the unsaved-buffer path.
+///
+/// Runs the SAME scanner `get_wikilink_refs` does, so a buffer and a file can
+/// never disagree about what counts as a link or about what sits inside a code
+/// fence. The alternative was a second fence implementation in TS, which is the
+/// drift this whole arc exists to remove.
+///
+/// `stems` carries the exact spellings the caller resolved to the renamed file,
+/// because resolution is per-stem: `[[notes]]` and `[[Notes]]` normalize alike
+/// but can point at different files when one of them matches a filename
+/// exactly. Matching on the normalized form alone would rewrite both.
+#[tauri::command]
+pub fn rewrite_text_links(
+    content: String,
+    old_stem: String,
+    stems: Vec<String>,
+    new_stem: String,
+    include_body: bool,
+    include_code: bool,
+) -> Result<TextRewrite, AppError> {
+    let wanted = wiki_normalize(&old_stem);
+    if wanted.is_empty() || (!include_body && !include_code) {
+        return Ok(TextRewrite {
+            text: content,
+            replaced: 0,
+        });
+    }
+    let mut hits: Vec<ScanHit> = scan_content(&content, &wanted)
+        .into_iter()
+        .filter(|h| {
+            stems.iter().any(|s| s == &h.stem)
+                && if h.in_code { include_code } else { include_body }
+        })
+        .collect();
+    // Descending, so replacing one span cannot move the next.
+    hits.sort_by(|a, b| b.offset.cmp(&a.offset));
+    let replaced = hits.len();
+    let mut text = content;
+    for h in hits {
+        text.replace_range(h.offset..h.offset + h.len, &new_stem);
+    }
+    Ok(TextRewrite { text, replaced })
 }
 
 #[cfg(test)]
@@ -652,18 +716,37 @@ mod wikilink_tests {
         assert_eq!(spans(src, "note"), vec!["note"]);
     }
 
+    /// Fenced links are FLAGGED, not dropped — the review offers them
+    /// unticked rather than deciding for the operator.
     #[test]
-    fn ignores_fenced_blocks() {
+    fn flags_fenced_blocks_without_dropping_them() {
         let src = "[[note]]\n```\n[[note]]\n```\n[[note]]\n";
-        assert_eq!(scan_content(src, "note").len(), 2);
+        let hits = scan_content(src, "note");
+        assert_eq!(hits.len(), 3);
+        assert_eq!(
+            hits.iter().map(|h| h.in_code).collect::<Vec<_>>(),
+            vec![false, true, false]
+        );
     }
 
     #[test]
-    fn ignores_inline_code() {
+    fn flags_inline_code() {
         let src = "real [[note]] but `[[note]]` is an example\n";
         let hits = scan_content(src, "note");
-        assert_eq!(hits.len(), 1);
+        assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].offset, 7);
+        assert!(!hits[0].in_code);
+        assert!(hits[1].in_code);
+    }
+
+    /// The fence markers themselves are delimiters, never content — so a
+    /// closing marker must not be scanned as an ordinary line.
+    #[test]
+    fn fence_markers_are_not_scanned() {
+        let src = "```\n[[note]]\n```\n";
+        let hits = scan_content(src, "note");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].in_code);
     }
 
     #[test]

@@ -21,7 +21,7 @@ import { resolveRecordingMode } from '../../lib/recording';
 import { createFolder, createNote, duplicateFile, moveFile, renameEntry, trashFile } from '../../lib/file-ops';
 import { useDialogStore } from '../../stores/dialogStore';
 import { useLinkUpdateStore } from '../../stores/linkUpdateStore';
-import { planLinkUpdate, type LinkUpdatePlan } from '../../lib/link-update';
+import { planLinkUpdate, stemOf, type LinkUpdatePlan } from '../../lib/link-update';
 import type { RecordingMode } from '../../lib/types';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
 
@@ -221,7 +221,14 @@ function renameConsequence(path: string): () => Promise<string | null> {
     const rest = plan.files.length - names.length;
     const list = names.join(', ') + (rest > 0 ? ', and ' + rest + ' more' : '');
     const subject = plan.files.length === 1 ? '1 note links' : plan.files.length + ' notes link';
-    return subject + ' to this: ' + list + '. You can update them after the rename.';
+    // Quoted links are counted separately rather than folded in — they are
+    // offered unticked, so folding them in would promise more than the review
+    // is about to do by default.
+    const quoted =
+      plan.totalCodeRefs > 0
+        ? ' (plus ' + plan.totalCodeRefs + ' inside code, left alone unless you ask)'
+        : '';
+    return subject + ' to this: ' + list + quoted + '. You can update them after the rename.';
   };
 }
 
@@ -240,7 +247,7 @@ async function renameWithLinks(path: string, name: string): Promise<void> {
   plannedRename = null;
   const newPath = await renameEntry(path, name);
   if (plan.files.length === 0) return;
-  useLinkUpdateStore.getState().open(plan, basename(newPath).replace(/\.md$/i, ''));
+  useLinkUpdateStore.getState().open(plan, stemOf(newPath));
 }
 
 function renameItem(path: string): ContextMenuItem {
