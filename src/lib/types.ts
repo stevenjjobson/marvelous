@@ -50,6 +50,46 @@ export interface MarkdownFileEntry {
   path: string;
 }
 
+/** One wikilink occurrence (mirror of Rust WikiRefSpan). `offset`/`len` are
+ *  BYTE offsets into the file as it was scanned, covering the stem alone. */
+export interface WikiRefSpan {
+  line: number;
+  offset: number;
+  len: number;
+  stem: string;
+  context: string;
+}
+
+/** One referencing file and its occurrences (mirror of Rust WikiFileRefs).
+ *  `byteLen` is the length at scan time — the guard fs_rewrite_spans checks
+ *  before it will write. */
+export interface WikiFileRefs {
+  path: string;
+  title: string;
+  byteLen: number;
+  refs: WikiRefSpan[];
+}
+
+/** Mirrors of Rust SpanEdit / FileRewrite / RewriteOutcome. */
+export interface SpanEdit {
+  offset: number;
+  len: number;
+  expect: string;
+  replacement: string;
+}
+
+export interface FileRewrite {
+  path: string;
+  expectLen: number;
+  spans: SpanEdit[];
+}
+
+export interface RewriteOutcome {
+  path: string;
+  written: boolean;
+  reason: string | null;
+}
+
 /** Mirror of Rust GitStatus. */
 export interface GitStatus {
   branch: string;

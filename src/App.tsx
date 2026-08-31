@@ -6,6 +6,7 @@ import { EditorTabs } from './components/editor/EditorTabs';
 import { FileTree } from './components/sidebar/FileTree';
 import { ExplorerTree } from './components/sidebar/ExplorerTree';
 import { AppDialog } from './components/shared/AppDialog';
+import { LinkUpdateReview } from './components/shared/LinkUpdateReview';
 import { CloseGuard } from './components/shell/CloseGuard';
 import { Header } from './components/shell/Header';
 import { StatusBar } from './components/shell/StatusBar';
@@ -214,6 +215,7 @@ export default function App() {
       <StatusBar />
       <CloseGuard />
       <AppDialog />
+      <LinkUpdateReview />
       {expandedDiagram && (
         <Suspense fallback={null}>
           <DiagramOverlay code={expandedDiagram.code} mermaidTheme={expandedDiagram.mermaidTheme} />

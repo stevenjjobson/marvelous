@@ -37,6 +37,13 @@ export function isInside(path: string, root: string): boolean {
   return p === r || p.startsWith(`${r}\\`);
 }
 
+/** True when two paths name the same thing. Same normalisation and same
+ *  case-insensitivity as `isInside`, so the two cannot disagree about whether
+ *  a path is inside a root but a different file from it. */
+export function samePath(a: string, b: string): boolean {
+  return normalizePath(a).toLowerCase() === normalizePath(b).toLowerCase();
+}
+
 /** Join a folder and a name into a path, normalising the folder first. */
 export function joinPath(dir: string, name: string): string {
   const d = normalizePath(dir);

@@ -30,7 +30,7 @@ async function refreshAfter(path: string): Promise<void> {
 /** Whether this path's repository is in version-recording mode. Same
  *  resolution the save panel uses, so a delete records exactly when a save of
  *  the same file would have. */
-function shouldRecord(path: string): boolean {
+export function shouldRecord(path: string): boolean {
   const ws = useWorkspaceStore.getState();
   const git = ws.workspace?.git;
   if (!git || !isInside(path, git.repo_root)) return false;

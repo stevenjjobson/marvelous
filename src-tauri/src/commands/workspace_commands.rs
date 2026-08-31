@@ -375,9 +375,7 @@ pub fn get_backlinks(state: State<AppState>, path: String) -> Result<Vec<Backlin
 /// FILE with no offsets, which answers "does anything link here" and nothing
 /// more. This reports every occurrence with the byte span of the name itself.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct WikiRef {
-    pub path: String,
-    pub title: String,
+pub struct WikiRefSpan {
     /// 1-based, for display only.
     pub line: usize,
     /// Byte offset of the STEM within the file — not of the `[[`. Rewriting
@@ -389,6 +387,20 @@ pub struct WikiRef {
     /// from the filename it resolves to.
     pub stem: String,
     pub context: String,
+}
+
+/// One referencing file and everything in it that points at the target.
+///
+/// Grouped rather than flat because both consumers want it that way: the
+/// review lists files, and the writer guards per file on `byte_len` — the
+/// length this scan saw, which a flat list would have to repeat per span.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WikiFileRefs {
+    pub path: String,
+    pub title: String,
+    pub byte_len: usize,
+    pub refs: Vec<WikiRefSpan>,
 }
 
 /// Mirror of `wikiNormalize` in src/lib/wikilink.ts. The two must agree: this
@@ -558,7 +570,10 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
 /// Skips the target file itself: its own path is changing, so a self-reference
 /// recorded here would carry a stale path by the time anything applied it.
 #[tauri::command]
-pub fn get_wikilink_refs(state: State<AppState>, path: String) -> Result<Vec<WikiRef>, AppError> {
+pub fn get_wikilink_refs(
+    state: State<AppState>,
+    path: String,
+) -> Result<Vec<WikiFileRefs>, AppError> {
     let root = state.workspace_path()?;
     let wanted = wiki_normalize(
         &PathBuf::from(&path)
@@ -581,17 +596,25 @@ pub fn get_wikilink_refs(state: State<AppState>, path: String) -> Result<Vec<Wik
         let Ok(content) = fs::read_to_string(&f.path) else {
             continue;
         };
-        for hit in scan_content(&content, &wanted) {
-            out.push(WikiRef {
-                path: f.path.clone(),
-                title: f.title.clone(),
+        let refs: Vec<WikiRefSpan> = scan_content(&content, &wanted)
+            .into_iter()
+            .map(|hit| WikiRefSpan {
                 line: hit.line,
                 offset: hit.offset,
                 len: hit.len,
                 stem: hit.stem,
                 context: hit.context,
-            });
+            })
+            .collect();
+        if refs.is_empty() {
+            continue;
         }
+        out.push(WikiFileRefs {
+            path: f.path,
+            title: f.title,
+            byte_len: content.len(),
+            refs,
+        });
     }
     Ok(out)
 }

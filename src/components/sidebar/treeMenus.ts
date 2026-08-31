@@ -5,11 +5,10 @@
 // one place: only Explorer folders offer "Open as Workspace", because that is
 // what Explorer is for.
 //
-// Phase A: non-destructive only. Rename / Delete / Duplicate / Move / New live
-// in Phase B, which needs backend commands and the path re-keying that makes
-// them safe against open tabs. Empty-space menus wait for that same phase —
-// their natural content IS New note / New folder, so building one now would
-// only mean restyling it later.
+// Scope is narrow on purpose: folders cannot be moved or deleted, and rename
+// only while empty. That is what keeps every path change a SINGLE path, so
+// nothing here re-keys a prefix across the stores — the class of bug where one
+// missed match silently strands state.
 
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -17,13 +16,14 @@ import { Columns2, Copy, CopyPlus, ExternalLink, FilePlus, FolderInput, FolderOp
 import { useEditorStore, viewerKindForPath } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { openFileByPath } from '../../lib/open-file';
-import { basename, dirname, isInside, normalizePath } from '../../lib/path';
+import { basename, dirname, isInside, normalizePath, samePath } from '../../lib/path';
 import { resolveRecordingMode } from '../../lib/recording';
 import { createFolder, createNote, duplicateFile, moveFile, renameEntry, trashFile } from '../../lib/file-ops';
 import { useDialogStore } from '../../stores/dialogStore';
+import { useLinkUpdateStore } from '../../stores/linkUpdateStore';
+import { planLinkUpdate, type LinkUpdatePlan } from '../../lib/link-update';
 import type { RecordingMode } from '../../lib/types';
 import type { ContextMenuItem } from '../shared/UniversalContextMenu';
-import type { Backlink } from '../../lib/types';
 
 export type TreeKind = 'workspace' | 'explorer';
 
@@ -186,36 +186,61 @@ function askName(
 }
 
 /**
- * What a rename is about to break, counted rather than merely disclaimed.
+ * What a rename is about to affect, counted rather than merely disclaimed.
  *
- * Renaming a note leaves every inbound link pointing at a name that no longer
- * exists — a real cost in a wiki, and one a static "links are not updated"
- * note under the field would not make anyone check. get_backlinks already
- * walks the workspace looking for exactly these references, so the specific
- * answer costs no more than the general warning would have.
+ * Counts through planLinkUpdate rather than get_backlinks so this number and
+ * the review's number are the same number — the plan drops links that resolve
+ * to a different file of the same name, and the backend scan ignores anything
+ * inside a code fence. A warning that says four and a review that offers three
+ * is worse than no warning.
  *
  * Returns null when nothing links here, so the dialog stays quiet in the
- * common case. Only meaningful inside the workspace — the command resolves
- * against the open workspace root, so an Explorer file elsewhere has no
- * answer to give.
+ * common case. Only meaningful inside the workspace, which planLinkUpdate
+ * enforces — the scan resolves against the open workspace root, so an Explorer
+ * file elsewhere has no answer to give.
  */
+/**
+ * The plan the warning was computed from, handed to the confirm rather than
+ * scanned again.
+ *
+ * The warning's scan runs while the dialog is already on screen; a second one
+ * on confirm would run with the dialog waiting on it, which is the stall the
+ * first one was arranged to avoid. Reusing it is safe because the plan is not
+ * trusted at write time either way — fs_rewrite_spans re-checks each file's
+ * length and each span's text, so anything that changed in between is skipped
+ * and reported instead of written blind.
+ */
+let plannedRename: LinkUpdatePlan | null = null;
+
 function renameConsequence(path: string): () => Promise<string | null> {
   return async () => {
-    const root = useWorkspaceStore.getState().workspace?.path;
-    if (!root || !isInside(path, root)) return null;
-    try {
-      const links = await invoke<Backlink[]>('get_backlinks', { path });
-      if (links.length === 0) return null;
-      const names = links.slice(0, 4).map((b) => b.title || basename(b.path));
-      const rest = links.length - names.length;
-      const list = names.join(', ') + (rest > 0 ? ', and ' + rest + ' more' : '');
-      const subject = links.length === 1 ? '1 note links' : links.length + ' notes link';
-      return subject + ' to this and will not be updated: ' + list;
-    } catch {
-      // A failed scan must not block a rename — the operation is still valid.
-      return null;
-    }
+    const plan = await planLinkUpdate(path);
+    plannedRename = plan;
+    if (plan.files.length === 0) return null;
+    const names = plan.files.slice(0, 4).map((f) => f.title || basename(f.path));
+    const rest = plan.files.length - names.length;
+    const list = names.join(', ') + (rest > 0 ? ', and ' + rest + ' more' : '');
+    const subject = plan.files.length === 1 ? '1 note links' : plan.files.length + ' notes link';
+    return subject + ' to this: ' + list + '. You can update them after the rename.';
   };
+}
+
+/**
+ * Rename, then offer to point the inbound links at the new name.
+ *
+ * The scan runs BEFORE the rename and the review opens after it: the links
+ * still name the old stem while they are being found, and the new name does
+ * not exist yet. A rename that fails never reaches the review.
+ */
+async function renameWithLinks(path: string, name: string): Promise<void> {
+  const plan =
+    plannedRename && samePath(plannedRename.oldPath, path)
+      ? plannedRename
+      : await planLinkUpdate(path);
+  plannedRename = null;
+  const newPath = await renameEntry(path, name);
+  if (plan.files.length === 0) return;
+  useLinkUpdateStore.getState().open(plan, basename(newPath).replace(/\.md$/i, ''));
 }
 
 function renameItem(path: string): ContextMenuItem {
@@ -228,7 +253,7 @@ function renameItem(path: string): ContextMenuItem {
     label: 'Rename…',
     icon: PenLine,
     action: () =>
-      askName('Rename', basename(path), 'Rename', (name) => renameEntry(path, name), renameConsequence(path)),
+      askName('Rename', basename(path), 'Rename', (name) => renameWithLinks(path, name), renameConsequence(path)),
   };
 }
 

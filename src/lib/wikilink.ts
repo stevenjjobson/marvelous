@@ -28,6 +28,61 @@ export function wikilinkRe(): RegExp {
   return new RegExp(WIKILINK_RE_SRC, 'g');
 }
 
+export interface WikilinkMatch {
+  /** Offset of the opening `[[`. */
+  from: number;
+  /** Offset just past the closing `]]`. */
+  to: number;
+  /** Target verbatim, which may still carry a `#heading`. */
+  target: string;
+  /** Display text after `|`, or null when the link has none. */
+  alias: string | null;
+  /** Target with any `#heading` and surrounding space removed — the part that
+   *  names a file, and the only part a rename rewrites. */
+  stem: string;
+  /** Offsets of `stem` itself, so a rewrite replaces the name without having
+   *  to reassemble the alias and heading around it. */
+  stemFrom: number;
+  stemTo: number;
+}
+
+/**
+ * Every wikilink in `text`, in document order.
+ *
+ * Offsets are JS string indices (UTF-16 code units), NOT the byte offsets the
+ * Rust scanner reports. The two never mix: byte offsets are applied in Rust
+ * against a file, these are applied in TS against a buffer.
+ *
+ * No fence or inline-code awareness — the one caller is the unsaved-buffer
+ * rewrite, which is re-finding links in a file the backend scan already
+ * cleared. Anything scanning fresh content should use the Rust side.
+ */
+export function scanWikilinks(text: string): WikilinkMatch[] {
+  const re = wikilinkRe();
+  const out: WikilinkMatch[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const from = m.index;
+    const rawTarget = m[1];
+    // The stem stops at '#'. Measure the leading space trim() drops, or
+    // `[[ note ]]` rewrites one character to the left of its own name.
+    const beforeHash = rawTarget.split('#')[0];
+    const lead = beforeHash.length - beforeHash.trimStart().length;
+    const stem = beforeHash.trim();
+    const stemFrom = from + 2 + lead;
+    out.push({
+      from,
+      to: from + m[0].length,
+      target: rawTarget.trim(),
+      alias: m[2] !== undefined ? m[2] : null,
+      stem,
+      stemFrom,
+      stemTo: stemFrom + stem.length,
+    });
+  }
+  return out;
+}
+
 /**
  * Tolerant target normalizer: lowercase, drop `.md`, collapse runs of spaces,
  * underscores and hyphens to a single '-'. `[[Some Note]]`, `[[some-note]]`
