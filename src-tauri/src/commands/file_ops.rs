@@ -15,6 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::commands::fs_commands::write_atomic;
 use crate::error::AppError;
 
 /// Refuse to write over something that already exists. A rename that silently
@@ -183,6 +184,111 @@ pub fn fs_move(path: String, to_dir: String) -> Result<String, AppError> {
         fs::remove_file(&from)?;
     }
     Ok(target.to_string_lossy().to_string())
+}
+
+/// One span to replace, with the text that was there when it was scanned.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SpanEdit {
+    pub offset: usize,
+    pub len: usize,
+    /// What the scan saw at this span. The write refuses if it is not still
+    /// there — the alternative is writing at an offset that has since moved,
+    /// which corrupts the file rather than failing it.
+    pub expect: String,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRewrite {
+    pub path: String,
+    /// Byte length of the file at scan time — the cheap whole-file guard that
+    /// catches an edit elsewhere in the file having shifted every offset.
+    pub expect_len: usize,
+    pub spans: Vec<SpanEdit>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RewriteOutcome {
+    pub path: String,
+    pub written: bool,
+    /// Why it was skipped, in prose, for a surface that has to explain itself.
+    pub reason: Option<String>,
+}
+
+/// Replace byte spans across many files, atomically per file.
+///
+/// Never all-or-nothing across the SET: a file someone edited between the
+/// scan and the confirm is skipped and reported while the rest are written.
+/// The alternative — refusing the whole batch — turns one stale file into a
+/// rename whose links all stayed broken, and the caller cannot tell which
+/// file caused it.
+#[tauri::command]
+pub fn fs_rewrite_spans(edits: Vec<FileRewrite>) -> Result<Vec<RewriteOutcome>, AppError> {
+    let mut out = Vec::new();
+    for edit in edits {
+        let target = PathBuf::from(&edit.path);
+        let content = match fs::read_to_string(&target) {
+            Ok(c) => c,
+            Err(e) => {
+                out.push(RewriteOutcome {
+                    path: edit.path,
+                    written: false,
+                    reason: Some(format!("Could not read it: {}", e)),
+                });
+                continue;
+            }
+        };
+        if content.len() != edit.expect_len {
+            out.push(RewriteOutcome {
+                path: edit.path,
+                written: false,
+                reason: Some("It changed on disk after the links were found.".into()),
+            });
+            continue;
+        }
+
+        // Descending, so applying one span cannot move the next one.
+        let mut spans = edit.spans;
+        spans.sort_by(|a, b| b.offset.cmp(&a.offset));
+        let mut body = content;
+        let mut stale = false;
+        for span in &spans {
+            let end = span.offset + span.len;
+            if end > body.len() || !body.is_char_boundary(span.offset) || !body.is_char_boundary(end)
+            {
+                stale = true;
+                break;
+            }
+            if body[span.offset..end] != span.expect {
+                stale = true;
+                break;
+            }
+            body.replace_range(span.offset..end, &span.replacement);
+        }
+        if stale {
+            out.push(RewriteOutcome {
+                path: edit.path,
+                written: false,
+                reason: Some("A link moved after it was found — nothing was written here.".into()),
+            });
+            continue;
+        }
+
+        match write_atomic(&target, &body) {
+            Ok(()) => out.push(RewriteOutcome {
+                path: edit.path,
+                written: true,
+                reason: None,
+            }),
+            Err(e) => out.push(RewriteOutcome {
+                path: edit.path,
+                written: false,
+                reason: Some(format!("Could not write it: {}", e)),
+            }),
+        }
+    }
+    Ok(out)
 }
 
 /// To the OS recycle bin, never `unlink` — the undo has to live somewhere,

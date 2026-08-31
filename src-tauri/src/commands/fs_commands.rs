@@ -32,7 +32,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// The scratch file is a SIBLING, not a system temp dir: rename across volumes
 /// is not atomic (and on Windows fails outright). Its `.tmp` extension keeps
 /// it out of the file tree, which lists FILE_EXTS only.
-fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
+pub(crate) fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()

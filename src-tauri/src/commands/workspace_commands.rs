@@ -368,3 +368,296 @@ pub fn get_backlinks(state: State<AppState>, path: String) -> Result<Vec<Backlin
     }
     Ok(out)
 }
+
+/// One wikilink occurrence, located precisely enough to rewrite.
+///
+/// `get_backlinks` cannot drive a rewrite: it reports one context line per
+/// FILE with no offsets, which answers "does anything link here" and nothing
+/// more. This reports every occurrence with the byte span of the name itself.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WikiRef {
+    pub path: String,
+    pub title: String,
+    /// 1-based, for display only.
+    pub line: usize,
+    /// Byte offset of the STEM within the file — not of the `[[`. Rewriting
+    /// this span alone leaves any `|alias` and `#heading` untouched by
+    /// construction, rather than by taking them apart and putting them back.
+    pub offset: usize,
+    pub len: usize,
+    /// The stem as actually written, which may differ in case and separators
+    /// from the filename it resolves to.
+    pub stem: String,
+    pub context: String,
+}
+
+/// Mirror of `wikiNormalize` in src/lib/wikilink.ts. The two must agree: this
+/// side casts the net, that side decides what is actually caught.
+fn wiki_normalize(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let base = lower.strip_suffix(".md").unwrap_or(&lower);
+    let mut out = String::with_capacity(base.len());
+    let mut pending_sep = false;
+    for c in base.chars() {
+        if c.is_whitespace() || c == '_' || c == '-' {
+            pending_sep = !out.is_empty();
+        } else {
+            if pending_sep {
+                out.push('-');
+                pending_sep = false;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A ``` or ~~~ fence marker on this line: the character and how many.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let t = line.trim_start();
+    let c = t.chars().next()?;
+    if c != '`' && c != '~' {
+        return None;
+    }
+    let n = t.chars().take_while(|&x| x == c).count();
+    if n < 3 {
+        None
+    } else {
+        Some((c, n))
+    }
+}
+
+/// Byte ranges of inline code spans in one line. A run of N backticks opens a
+/// span that the next run of exactly N closes; an unclosed run is not code.
+fn inline_code_ranges(line: &str) -> Vec<(usize, usize)> {
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut open = 0;
+        while i < b.len() && b[i] == b'`' {
+            open += 1;
+            i += 1;
+        }
+        let mut j = i;
+        let mut closed = false;
+        while j < b.len() {
+            if b[j] != b'`' {
+                j += 1;
+                continue;
+            }
+            let mut run = 0;
+            while j < b.len() && b[j] == b'`' {
+                run += 1;
+                j += 1;
+            }
+            if run == open {
+                out.push((start, j));
+                i = j;
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            // Nothing closes this run, so no further span on the line can open.
+            break;
+        }
+    }
+    out
+}
+
+/// One hit inside one file. Pure text in, positions out — the half of the
+/// scan with no filesystem in it, and so the half that can be tested.
+struct ScanHit {
+    line: usize,
+    offset: usize,
+    len: usize,
+    stem: String,
+    context: String,
+}
+
+/// Every wikilink in `content` whose stem normalizes to `wanted`.
+///
+/// Skips fenced blocks and inline code: rewriting a `[[note]]` that was quoted
+/// as an example is a corruption, not an update.
+fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
+    let mut hits = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut line_start = 0usize;
+    // split_inclusive keeps the terminator, so offsets accumulate identically
+    // whether the file is LF or CRLF.
+    for (idx, raw) in content.split_inclusive('\n').enumerate() {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let base = line_start;
+        line_start += raw.len();
+
+        if let Some((fc, fnum)) = fence {
+            if let Some((c, n)) = fence_marker(line) {
+                if c == fc && n >= fnum {
+                    fence = None;
+                }
+            }
+            continue;
+        }
+        if let Some(marker) = fence_marker(line) {
+            fence = Some(marker);
+            continue;
+        }
+
+        let code = inline_code_ranges(line);
+        let mut k = 0usize;
+        while let Some(open_rel) = line[k..].find("[[") {
+            let open = k + open_rel;
+            let Some(close_rel) = line[open + 2..].find("]]") else {
+                break;
+            };
+            let close = open + 2 + close_rel;
+            k = close + 2;
+            if code.iter().any(|&(s, e)| open >= s && open < e) {
+                continue;
+            }
+            let inner = &line[open + 2..close];
+            // The TS pattern excludes ']' from both halves; a stray one means
+            // this is not a wikilink.
+            if inner.contains(']') {
+                continue;
+            }
+            let target = inner.split('|').next().unwrap_or("");
+            let before_hash = target.split('#').next().unwrap_or("");
+            let lead = before_hash.len() - before_hash.trim_start().len();
+            let stem = before_hash.trim();
+            if stem.is_empty() || wiki_normalize(stem) != wanted {
+                continue;
+            }
+            hits.push(ScanHit {
+                line: idx + 1,
+                offset: base + open + 2 + lead,
+                len: stem.len(),
+                stem: stem.to_string(),
+                context: line.trim().chars().take(200).collect(),
+            });
+        }
+    }
+    hits
+}
+
+/// Every wikilink in the workspace whose stem could name `path`.
+///
+/// A PRE-FILTER, deliberately: it matches on the normalized stem and stops
+/// there. Resolution — deciding which file a target actually points at when
+/// two folders each hold a `notes.md` — stays in TS as the one rule shared
+/// with click-to-open, rather than becoming a second implementation here that
+/// could disagree with it. Normalized equality is a superset of what that rule
+/// can resolve, which is what makes the narrowing on the other side safe.
+///
+/// Skips the target file itself: its own path is changing, so a self-reference
+/// recorded here would carry a stale path by the time anything applied it.
+#[tauri::command]
+pub fn get_wikilink_refs(state: State<AppState>, path: String) -> Result<Vec<WikiRef>, AppError> {
+    let root = state.workspace_path()?;
+    let wanted = wiki_normalize(
+        &PathBuf::from(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    );
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut files = Vec::new();
+    collect_markdown(&root, 0, &mut files);
+
+    let mut out = Vec::new();
+    for f in files {
+        if f.path.eq_ignore_ascii_case(&path) {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&f.path) else {
+            continue;
+        };
+        for hit in scan_content(&content, &wanted) {
+            out.push(WikiRef {
+                path: f.path.clone(),
+                title: f.title.clone(),
+                line: hit.line,
+                offset: hit.offset,
+                len: hit.len,
+                stem: hit.stem,
+                context: hit.context,
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod wikilink_tests {
+    use super::{scan_content, wiki_normalize};
+
+    /// The offset must land on the stem itself, not on the brackets — that is
+    /// what lets a rewrite leave an alias and a heading alone.
+    fn spans<'a>(src: &'a str, wanted: &str) -> Vec<&'a str> {
+        scan_content(src, wanted)
+            .iter()
+            .map(|h| &src[h.offset..h.offset + h.len])
+            .collect()
+    }
+
+    #[test]
+    fn normalizes_spaces_underscores_and_hyphens_alike() {
+        assert_eq!(wiki_normalize("Some Note"), "some-note");
+        assert_eq!(wiki_normalize("some_note"), "some-note");
+        assert_eq!(wiki_normalize("Some--Note.md"), "some-note");
+        assert_eq!(wiki_normalize("  spaced  out  "), "spaced-out");
+    }
+
+    #[test]
+    fn offset_covers_the_stem_only() {
+        let src = "see [[note]] and [[note|the alias]] and [[note#heading]]\n";
+        assert_eq!(spans(src, "note"), vec!["note", "note", "note"]);
+    }
+
+    #[test]
+    fn tolerates_padding_inside_the_brackets() {
+        let src = "a [[ note ]] b\n";
+        assert_eq!(spans(src, "note"), vec!["note"]);
+    }
+
+    #[test]
+    fn ignores_fenced_blocks() {
+        let src = "[[note]]\n```\n[[note]]\n```\n[[note]]\n";
+        assert_eq!(scan_content(src, "note").len(), 2);
+    }
+
+    #[test]
+    fn ignores_inline_code() {
+        let src = "real [[note]] but `[[note]]` is an example\n";
+        let hits = scan_content(src, "note");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].offset, 7);
+    }
+
+    #[test]
+    fn offsets_survive_crlf() {
+        let src = "first line\r\nthen [[note]]\r\n";
+        assert_eq!(spans(src, "note"), vec!["note"]);
+    }
+
+    #[test]
+    fn matches_across_separator_spellings() {
+        let src = "[[Some Note]] [[some-note]] [[SOME_NOTE]]\n";
+        assert_eq!(scan_content(src, "some-note").len(), 3);
+    }
+
+    #[test]
+    fn skips_other_targets() {
+        let src = "[[note]] [[other]]\n";
+        assert_eq!(spans(src, "note"), vec!["note"]);
+    }
+}
