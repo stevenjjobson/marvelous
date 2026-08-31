@@ -210,6 +210,9 @@ export async function applyLinkUpdate(
     }
   }
   if (written.length > 0) void useWorkspaceStore.getState().refreshGit();
+  // The rename bumped this once already, but that was BEFORE these links were
+  // rewritten — anything that rescanned then cached the answer from the gap.
+  if (touched > 0) useWorkspaceStore.getState().bumpLinkGraph();
 
   return { updated, files: touched, skipped };
 }

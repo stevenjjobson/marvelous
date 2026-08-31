@@ -4,6 +4,7 @@ import { Link, GitBranch, FileText, RotateCcw, Columns2 } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
+import { resolveWikilink, scanWikilinks } from '../../lib/wikilink';
 import type { Backlink } from '../../lib/types';
 
 interface GitLogEntry {
@@ -50,34 +51,42 @@ function WikilinksPanel({ filePath }: { filePath: string }) {
   const [backlinks, setBacklinks] = useState<Backlink[]>([]);
   const [outgoing, setOutgoing] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const linkGraphVersion = useWorkspaceStore((s) => s.linkGraphVersion);
   const { openFileInEditor } = useFileOperations();
 
+  // Rescans on linkGraphVersion as well as the path: a rename re-keys the tab
+  // immediately but rewrites the inbound links only once the review is
+  // confirmed, so keying on the path alone scanned in the gap between the two
+  // and cached "no files link to this note" forever.
   useEffect(() => {
     setLoading(true);
+    // Ignore a response that lands after the subject moved on — these two
+    // scans are workspace-wide and can easily be outrun by a second rename.
+    let live = true;
 
-    // Fetch backlinks (workspace-wide scan on the Rust side)
     invoke<Backlink[]>('get_backlinks', { path: filePath })
-      .then(setBacklinks)
-      .catch(() => setBacklinks([]));
+      .then((b) => { if (live) setBacklinks(b); })
+      .catch(() => { if (live) setBacklinks([]); });
 
-    // Parse outgoing wikilinks from the file content
     invoke<string>('read_file', { path: filePath })
       .then((content) => {
-        const matches = content.match(/\[\[([^\]]+)\]\]/g) ?? [];
-        const links = matches.map((m) => m.slice(2, -2));
-        setOutgoing([...new Set(links)]);
+        if (!live) return;
+        // The shared parser, not a fourth one. The pattern written here before
+        // accepted '|' inside the target, so an aliased link listed as
+        // "note|alias" and could not be opened.
+        setOutgoing([...new Set(scanWikilinks(content).map((m) => m.stem))]);
       })
-      .catch(() => setOutgoing([]))
-      .finally(() => setLoading(false));
-  }, [filePath]);
+      .catch(() => { if (live) setOutgoing([]); })
+      .finally(() => { if (live) setLoading(false); });
+
+    return () => { live = false; };
+  }, [filePath, linkGraphVersion]);
 
   const handleLinkClick = (noteName: string) => {
-    // Resolve the wikilink stem against the workspace markdown list.
-    // Targets may carry `#heading` or `|label` suffixes — strip them.
-    const stem = noteName.split(/[#|]/)[0].trim().toLowerCase();
-    const match = useWorkspaceStore
-      .getState()
-      .markdownFiles.find((f) => f.title.toLowerCase() === stem);
+    // The shared resolver, so this pane opens exactly what the editor opens.
+    // Matching on the exact stem alone meant it could not follow a link the
+    // editor resolved through the tolerant spaces-hyphens form.
+    const match = resolveWikilink(noteName, useWorkspaceStore.getState().markdownFiles);
     if (match) {
       void openFileInEditor(match.path);
     } else {

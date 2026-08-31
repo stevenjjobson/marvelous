@@ -11,6 +11,17 @@ interface WorkspaceState {
   tree: FileNode[];
   /** Flat markdown list for wikilink completion/resolution. */
   markdownFiles: MarkdownFileEntry[];
+  /**
+   * Bumped whenever which-note-links-to-which could have changed: a file
+   * operation, or a rename's link rewrite.
+   *
+   * A rename re-keys the open tab immediately but rewrites the links only
+   * once the review is confirmed, so anything holding a link scan keyed on
+   * the file path alone refetches in the gap between the two and caches the
+   * empty answer. Watching this as well is what closes that window.
+   */
+  linkGraphVersion: number;
+  bumpLinkGraph: () => void;
   selectedFilePath: string | null;
   expandedDirs: Set<string>;
 
@@ -96,6 +107,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   workspace: null,
   tree: [],
   markdownFiles: [],
+  linkGraphVersion: 0,
   selectedFilePath: null,
   expandedDirs: new Set<string>(),
 
@@ -134,11 +146,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         invoke<FileNode[]>('list_workspace_files'),
         invoke<MarkdownFileEntry[]>('list_markdown_files'),
       ]);
-      set({ tree, markdownFiles });
+      set((s) => ({ tree, markdownFiles, linkGraphVersion: s.linkGraphVersion + 1 }));
     } catch (err) {
       console.error('Failed to refresh workspace tree:', err);
     }
   },
+
+  bumpLinkGraph: () => set((s) => ({ linkGraphVersion: s.linkGraphVersion + 1 })),
 
   // Re-read git status (branch/dirty) after saves so the header badge stays live.
   refreshGit: async () => {
