@@ -75,7 +75,10 @@ export function WorkspacePins() {
             title={monitorTitle(path, pinStatuses[path], pinVaults[path])}
             onClick={() => { if (!active) void openWorkspaceAndRemember(path); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
-            className={`flex items-center gap-1.5 px-2 pt-0.5 pb-1 text-[12px] whitespace-nowrap cursor-pointer transition-colors border-b-2
+            // pb sits tighter than pt so the accent underline reads as
+            // belonging to the label rather than floating under the chip.
+            // Weight stays 2px — that is the marker's identity, not spacing.
+            className={`flex items-center gap-1.5 px-2 pt-px pb-0.5 text-[12px] whitespace-nowrap cursor-pointer transition-colors border-b-2
               ${active
                 // Opaque chip + accent ring, not the muted tint: the header
                 // band now wears accent-muted itself, so the old chip would

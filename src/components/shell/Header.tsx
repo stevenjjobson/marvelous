@@ -6,7 +6,7 @@ export function Header() {
   // pair. The token is translucent, so it composites over the titlebar surface
   // correctly in light and dark themes alike.
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 bg-[var(--color-accent-muted)] border-b border-[var(--color-border)] shrink-0">
+    <div className="flex items-center gap-2 px-3 py-1 bg-[var(--color-accent-muted)] border-b border-[var(--color-border)] shrink-0">
       <WorkspacePins />
     </div>
   );
