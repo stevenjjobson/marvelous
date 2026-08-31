@@ -16,6 +16,8 @@ import { setActiveEditorView, clearActiveEditorView } from './editorViewRef';
 import { openFileByPath } from '../../lib/open-file';
 import { stripDfdLayers } from '../../lib/dfd';
 import { basename } from '../../lib/path';
+import { wikilinkRe, resolveWikilink } from '../../lib/wikilink';
+import type { MarkdownFileEntry } from '../../lib/types';
 import { locateTableCell, escapeCell } from '../../lib/markdown-table-edit';
 import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
 import {
@@ -574,36 +576,18 @@ const wikilinkAutocomplete = autocompletion({
 });
 
 // ── Wikilink resolution (shared by the hover preview + live-preview click) ──
-// Tolerant target normalizer: lowercase, drop .md, collapse spaces/underscores/
-// hyphens to a single '-' so `[[Some Note]]`, `[[some-note]]`, and `[[Some-Note]]`
-// all resolve to some-note.md — matched by filename stem OR frontmatter title.
-function wikiNormalize(s: string): string {
-  return s.toLowerCase().replace(/\.md$/, '').replace(/[\s_-]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
-interface WikiFile { path: string; title: string }
-
-// Resolve against the workspace via list_markdown_files, which walks the
-// whole folder tree recursively. `title` is the filename stem — the
-// wikilink target form.
-async function resolveWikilinkFile(target: string): Promise<WikiFile | null> {
-  const base = target.split('|')[0].trim().split('#')[0].trim(); // drop alias / heading suffix
-  if (!base) return null;
-  let files: WikiFile[];
+// Fetches the list; the MATCHING RULE lives in lib/wikilink, so the preview
+// pane and the rename rewriter decide the same way this does.
+// list_markdown_files walks the whole folder tree recursively, and `title` is
+// the filename stem — the wikilink target form.
+async function resolveWikilinkFile(target: string): Promise<MarkdownFileEntry | null> {
+  let files: MarkdownFileEntry[];
   try {
-    files = await invoke<WikiFile[]>('list_markdown_files');
+    files = await invoke<MarkdownFileEntry[]>('list_markdown_files');
   } catch {
     return null;
   }
-  const tl = base.toLowerCase();
-  // Exact stem match (case-insensitive) first…
-  let m = files.find((f) => f.title.toLowerCase() === tl);
-  // …then the tolerant normalized form (spaces ↔ hyphens).
-  if (!m) {
-    const tn = wikiNormalize(base);
-    m = files.find((f) => wikiNormalize(f.title) === tn);
-  }
-  return m ?? null;
+  return resolveWikilink(target, files);
 }
 
 // ── Wikilink hover preview ──
@@ -1107,10 +1091,6 @@ async function openWikilink(target: string): Promise<void> {
   if (file) await openFileByPath(file.path);
 }
 
-// `[[wikilink]]` source pattern (same shape as MarkdownPreview.preprocessWikilinks);
-// a fresh RegExp is built per pass since exec() with /g/ is stateful.
-const WIKILINK_RE_SRC = '\\[\\[([^\\]|]+)(?:\\|([^\\]]+))?\\]\\]';
-
 function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms: DecorationSet } {
   const hide: Range<Decoration>[] = [];
   const style: Range<Decoration>[] = [];
@@ -1134,7 +1114,7 @@ function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms
       const to = Math.min(vr.to, bodyTo);
       if (from >= to) continue;
       const slice = state.doc.sliceString(from, to);
-      const re = new RegExp(WIKILINK_RE_SRC, 'g');
+      const re = wikilinkRe();
       let m: RegExpExecArray | null;
       while ((m = re.exec(slice)) !== null) {
         const mFrom = from + m.index;

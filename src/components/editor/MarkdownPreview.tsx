@@ -6,6 +6,7 @@ import rehypeHighlight from 'rehype-highlight';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { TABLE_CELL_MAX_CH } from '../../lib/table-layout';
+import { wikilinkRe, resolveWikilink } from '../../lib/wikilink';
 
 // mermaid is ~550 KB gz and only needed when markdown contains a mermaid
 // code fence. Lazy-load so the dependency is pulled on first render of a
@@ -54,7 +55,7 @@ const WIKI_PREFIX = 'marvelous-wiki:';
  * `a` component renderer detects and turns into a clickable button.
  */
 function preprocessWikilinks(body: string): string {
-  return body.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, display?: string) => {
+  return body.replace(wikilinkRe(), (_, target: string, display?: string) => {
     const trimmedTarget = target.trim();
     const text = (display || trimmedTarget).trim();
     return `[${text}](${WIKI_PREFIX}${encodeURIComponent(trimmedTarget)})`;
@@ -70,12 +71,13 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
   /**
    * Resolve a wikilink target against the workspace markdown list and open
    * it. Targets may carry a `#heading` suffix — resolution keys on the stem.
+   *
+   * Shares the editor's rule via lib/wikilink, which also gains this side the
+   * tolerant spaces-hyphens-underscores fallback it never had: `[[Some Note]]`
+   * opened from the editor but not from here.
    */
   async function resolveAndOpen(target: string) {
-    const lowered = target.split('#')[0].trim().toLowerCase();
-    const match = useWorkspaceStore
-      .getState()
-      .markdownFiles.find((f) => f.title.toLowerCase() === lowered);
+    const match = resolveWikilink(target, useWorkspaceStore.getState().markdownFiles);
     if (match) {
       await openFileInEditor(match.path);
     } else {
