@@ -6,6 +6,7 @@
 @import "tailwindcss" source("./");
 @import "./styles/fonts.css";
 @import "./styles/highlight.css";
+@import "./styles/prose.css";
 @import "./themes/forge-dark.css";
 @import "./themes/forge-light.css";
 @import "./themes/midnight.css";

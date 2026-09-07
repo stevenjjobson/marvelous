@@ -106,26 +106,29 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
             }
             if (match) {
               return (
-                <pre className="bg-[var(--color-bg-primary)] rounded-[var(--radius-md)] p-4 overflow-x-auto" style={{ fontFamily: 'var(--font-editor)' }}>
+                <pre>
                   <code className={className} {...props}>{children}</code>
                 </pre>
               );
             }
-            return (
-              <code className="bg-[var(--color-bg-primary)] px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[var(--color-accent)] text-[12px]" style={{ fontFamily: 'var(--font-editor)' }} {...props}>
-                {children}
-              </code>
-            );
+            return <code {...props}>{children}</code>;
           },
-          h1: ({ children }) => <h1 id={slugifyHeading(childrenToText(children))} className="text-2xl font-bold text-[var(--color-text-primary)] mt-6 mb-3 pb-2 border-b border-[var(--color-border)] scroll-mt-4">{children}</h1>,
-          h2: ({ children }) => <h2 id={slugifyHeading(childrenToText(children))} className="text-xl font-semibold text-[var(--color-text-primary)] mt-5 mb-2 scroll-mt-4">{children}</h2>,
-          h3: ({ children }) => <h3 id={slugifyHeading(childrenToText(children))} className="text-lg font-semibold text-[var(--color-text-primary)] mt-4 mb-2 scroll-mt-4">{children}</h3>,
-          h4: ({ children }) => <h4 id={slugifyHeading(childrenToText(children))} className="text-base font-semibold text-[var(--color-text-primary)] mt-3 mb-1.5 scroll-mt-4">{children}</h4>,
-          h5: ({ children }) => <h5 id={slugifyHeading(childrenToText(children))} className="text-sm font-semibold text-[var(--color-text-secondary)] mt-3 mb-1 scroll-mt-4">{children}</h5>,
-          h6: ({ children }) => <h6 id={slugifyHeading(childrenToText(children))} className="text-sm font-medium text-[var(--color-text-muted)] mt-2 mb-1 scroll-mt-4">{children}</h6>,
-          p: ({ children }) => <p className="text-sm text-[var(--color-text-secondary)] mb-3 leading-relaxed">{children}</p>,
-          ul: ({ children }) => <ul className="list-disc list-inside text-sm text-[var(--color-text-secondary)] mb-3 space-y-1">{children}</ul>,
-          ol: ({ children }) => <ol className="list-decimal list-inside text-sm text-[var(--color-text-secondary)] mb-3 space-y-1">{children}</ol>,
+          // react-markdown wraps a fenced block in a <pre> of its own, and the
+          // handler above emits the one that is actually styled. Passing the
+          // outer one through keeps exactly one <pre> in the tree — otherwise
+          // prose.css paints the background and padding twice — and lets a
+          // mermaid block sit in the flow with no <pre> around it at all.
+          pre: ({ children }) => <>{children}</>,
+          // Headings carry an id and nothing else — the id is behaviour (the
+          // OutlineBar scrolls to it), the rest is typography and lives in
+          // prose.css. p / ul / ol / blockquote / hr / img have no behaviour at
+          // all, so they are absent here and styled as plain elements.
+          h1: ({ children }) => <h1 id={slugifyHeading(childrenToText(children))}>{children}</h1>,
+          h2: ({ children }) => <h2 id={slugifyHeading(childrenToText(children))}>{children}</h2>,
+          h3: ({ children }) => <h3 id={slugifyHeading(childrenToText(children))}>{children}</h3>,
+          h4: ({ children }) => <h4 id={slugifyHeading(childrenToText(children))}>{children}</h4>,
+          h5: ({ children }) => <h5 id={slugifyHeading(childrenToText(children))}>{children}</h5>,
+          h6: ({ children }) => <h6 id={slugifyHeading(childrenToText(children))}>{children}</h6>,
           a: ({ children, href }) => {
             if (href?.startsWith(WIKI_PREFIX)) {
               const target = decodeURIComponent(href.slice(WIKI_PREFIX.length));
@@ -162,7 +165,6 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
             }
             return <a href={href} className="text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] underline">{children}</a>;
           },
-          blockquote: ({ children }) => <blockquote className="border-l-3 border-[var(--color-accent)] pl-4 italic text-[var(--color-text-muted)] my-3">{children}</blockquote>,
           // w-max, not w-full: a table forced to 100% can never exceed its
           // container, so the overflow-x on the wrapper had nothing to scroll and
           // auto table layout wrapped every cell to fit instead. Sizing to content
@@ -171,10 +173,11 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
           // w-0 min-w-full seals the scroll at the table (see cm-lp-table-scroll):
           // without it the table's max-content width inflates the prose column and
           // paragraphs outside the table stop wrapping at the pane edge.
-          table: ({ children }) => <div className="w-0 min-w-full overflow-x-auto mb-3"><table className="w-max max-w-none text-sm border-collapse">{children}</table></div>,
-          th: ({ children }) => <th style={{ maxWidth: `${TABLE_CELL_MAX_CH}ch` }} className="border border-[var(--color-border)] px-3 py-1.5 bg-[var(--color-bg-secondary)] text-left font-semibold text-[var(--color-text-primary)]">{children}</th>,
-          td: ({ children }) => <td style={{ maxWidth: `${TABLE_CELL_MAX_CH}ch` }} className="border border-[var(--color-border)] px-3 py-1.5 text-[var(--color-text-secondary)]">{children}</td>,
-          hr: () => <hr className="border-[var(--color-border)] my-6" />,
+          // The wrapper carries the block margin, not the table: the gap
+          // belongs outside the scroller so it never scrolls away with the rows.
+          table: ({ children }) => <div className="w-0 min-w-full overflow-x-auto mb-3"><table className="w-max max-w-none">{children}</table></div>,
+          th: ({ children }) => <th style={{ maxWidth: `${TABLE_CELL_MAX_CH}ch` }}>{children}</th>,
+          td: ({ children }) => <td style={{ maxWidth: `${TABLE_CELL_MAX_CH}ch` }}>{children}</td>,
         }}
       >{processed}</ReactMarkdown>
     </div>

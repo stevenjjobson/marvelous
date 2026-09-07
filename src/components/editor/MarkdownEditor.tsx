@@ -334,7 +334,18 @@ export const editorTheme = EditorView.theme({
   '.cm-lp-hline4': { fontSize: '1.1em', fontWeight: '600', lineHeight: '1.35' },
   '.cm-lp-hline5': { fontSize: '1.05em', fontWeight: '600', lineHeight: '1.4' },
   '.cm-lp-hline6': { fontSize: '1em', fontWeight: '600', lineHeight: '1.4' },
-  '.cm-lp-bullet': { color: 'var(--color-accent)' },
+  // Markers are an anchor down the left edge, not punctuation — same treatment
+  // as prose.css's ::marker. `line-height: 1` is load-bearing: an inline box
+  // scaled to 1.15em would otherwise compute its line-height from the inherited
+  // 1.5 and grow the line box, so list lines would sit taller than plain ones
+  // and CM6's height map — which positions both gutters and the minimap — would
+  // measure a document with uneven rhythm.
+  '.cm-lp-bullet, .cm-lp-olmark': {
+    color: 'var(--color-accent)',
+    fontWeight: '600',
+    fontSize: '1.15em',
+    lineHeight: '1',
+  },
   // Task-list checkbox (replaces `[ ]`/`[x]`). A replace-widget box, so its margin
   // is layout-safe (unlike padding on an inline MARK, which desyncs measurement).
   '.cm-lp-task': {
@@ -671,7 +682,10 @@ const markdownHighlightStyle = HighlightStyle.define([
   { tag: t.url, color: 'var(--color-info)' },
   { tag: t.monospace, color: 'var(--color-warning)' }, // inline `code`
   { tag: t.quote, color: 'var(--color-text-secondary)', fontStyle: 'italic' },
-  { tag: t.list, color: 'var(--color-text-secondary)' },
+  // Primary, not secondary: list text is body content, and painting it a step
+  // down made the thing being read dimmer than the headings around it. Matches
+  // prose.css, so Live and Preview agree side by side in split mode.
+  { tag: t.list, color: 'var(--color-text-primary)' },
   // Markdown marks (#, *, -, >, fence ticks) — kept subtle.
   { tag: t.processingInstruction, color: 'var(--color-text-muted)' },
   { tag: t.contentSeparator, color: 'var(--color-text-muted)' },
@@ -1186,9 +1200,10 @@ function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms
             return;
           }
           if (name === 'ListItem') {
-            // Render a `-`/`*`/`+` bullet marker as a • glyph (ordered `1.` markers
-            // are left as-is — already readable). Leading indent is untouched, so
-            // nesting is preserved. Descend into the item's content.
+            // Render a `-`/`*`/`+` bullet marker as a • glyph; an ordered `1.`
+            // keeps its source text but gets marked so it can be styled like the
+            // bullet. Leading indent is untouched, so nesting is preserved.
+            // Descend into the item's content.
             if (!reveal) {
               const mk = node.node.getChild('ListMark');
               if (node.node.getChild('Task')) {
@@ -1199,8 +1214,17 @@ function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms
                   if (state.doc.sliceString(end, end + 1) === ' ') end += 1;
                   hide.push(Decoration.replace({}).range(mk.from, end));
                 }
-              } else if (mk && /^[-*+]$/.test(state.doc.sliceString(mk.from, mk.to))) {
-                hide.push(Decoration.replace({ widget: bulletWidget }).range(mk.from, mk.to));
+              } else if (mk) {
+                const raw = state.doc.sliceString(mk.from, mk.to);
+                if (/^[-*+]$/.test(raw)) {
+                  hide.push(Decoration.replace({ widget: bulletWidget }).range(mk.from, mk.to));
+                } else if (/^\d+[.)]$/.test(raw)) {
+                  // There is nothing to substitute for an ordered marker, but
+                  // left alone it falls through to t.processingInstruction with
+                  // the other syntax marks and paints MUTED — the dimmest thing
+                  // in the document. Mark it so it reads like the bullet does.
+                  style.push(Decoration.mark({ class: 'cm-lp-olmark' }).range(mk.from, mk.to));
+                }
               }
             }
             return;
