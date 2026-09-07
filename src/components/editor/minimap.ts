@@ -157,7 +157,21 @@ const FENCE_RE = /^\s*(```|~~~)/;
 const MERMAID_RE = /^\s*(```|~~~)\s*mermaid/i;
 const TABLE_RE = /^\s*\|/;
 const IMG_RE = /!\[[^\]]*\]\(([^)]+)\)/;
-const HEAD_RE = /^#{1,6}\s/;
+const HEAD_RE = /^(#{1,6})\s/;
+
+/** Rendered line-box height of a live-preview heading as a multiple of a plain
+ *  line, indexed 1..6 by level. Derived from `.cm-lp-hline1..6` in
+ *  MarkdownEditor's theme — fontSize x lineHeight (1.6x1.3, 1.4x1.3, 1.2x1.3,
+ *  1.1x1.35, 1.05x1.4, 1.0x1.4) — each over `.cm-scroller`'s 1.6 base.
+ *
+ *  A flat 1.5 stood here before. It over-stated every level and inverted the
+ *  sign for H3-H6, which render SHORTER than body text rather than half again
+ *  as tall — and a heading is the most common structural line in a markdown
+ *  document, so the error sat exactly where the panel is meant to be read.
+ *
+ *  Mirrored rather than imported: MarkdownEditor imports this module, so the
+ *  dependency cannot run the other way. It must be updated with that ladder. */
+const HEAD_ROW_SCALE = [1, 1.3, 1.14, 0.975, 0.93, 0.92, 0.875];
 
 // ── Line-art classification ──
 // Box diagrams inside code fences drew their borders far too heavy: the
@@ -610,7 +624,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               continue;
             }
             const rows = Math.max(1, Math.ceil(text.length / wrapCols));
-            const headingScale = livePreview && HEAD_RE.test(text) ? 1.5 : 1;
+            const headM = livePreview ? HEAD_RE.exec(text) : null;
+            const headingScale = headM ? HEAD_ROW_SCALE[headM[1].length] : 1;
             hRow[i] = rows * baseRow * headingScale;
           }
           closeTable();
