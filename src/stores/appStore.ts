@@ -56,6 +56,13 @@ function applyFontVar(name: '--font-ui' | '--font-editor' | '--font-preview', va
   }
 }
 
+/** Persisted region scale, clamped to the same range lib/zoom enforces so a
+ *  hand-edited or stale localStorage value can never render the app unusable. */
+function readScale(key: string): number {
+  const raw = parseFloat(localStorage.getItem(key) ?? '');
+  return Number.isFinite(raw) && raw >= 0.5 && raw <= 3.0 ? raw : 1.0;
+}
+
 function applyRegionScaleVar(region: 'editor' | 'preview', scale: number) {
   const safe = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
   if (region === 'editor') {
@@ -82,8 +89,8 @@ export const useAppStore = create<AppState>((set) => ({
   editorFont: null,
   previewFont: null,
   editorLigatures: false,
-  editorScale: 1.0,
-  previewScale: 1.0,
+  editorScale: readScale('marvelous-editor-scale'),
+  previewScale: readScale('marvelous-preview-scale'),
   gutterVisibility: (() => {
     const raw = parseInt(localStorage.getItem('marvelous-gutter-visibility') ?? '0', 10);
     return Number.isInteger(raw) && raw >= 0 && raw <= 3 ? raw : 0;
@@ -130,10 +137,12 @@ export const useAppStore = create<AppState>((set) => ({
     set({ editorLigatures: enabled });
   },
   setEditorScale: (scale) => {
+    localStorage.setItem('marvelous-editor-scale', String(scale));
     applyRegionScaleVar('editor', scale);
     set({ editorScale: scale });
   },
   setPreviewScale: (scale) => {
+    localStorage.setItem('marvelous-preview-scale', String(scale));
     applyRegionScaleVar('preview', scale);
     set({ previewScale: scale });
   },

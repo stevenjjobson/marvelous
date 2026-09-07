@@ -45,6 +45,10 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[
     title: 'View',
     rows: [
       { keys: ['Ctrl', 'L'], label: 'Cycle gutter columns — numbers, warnings, headers' },
+      { keys: ['Ctrl', '+'], label: 'Zoom in — the editor or the preview, whichever you are on' },
+      { keys: ['Ctrl', '−'], label: 'Zoom out' },
+      { keys: ['Ctrl', '0'], label: 'Reset zoom to 100%' },
+      { keys: ['Ctrl', 'wheel'], label: 'Zoom the pane under the pointer (a diagram zooms itself)' },
     ],
   },
   {
@@ -133,6 +137,10 @@ export function StatusBar() {
   const activeTabPath = useEditorStore((s) => s.activeTabPath);
   const workspace = useWorkspaceStore((s) => s.workspace);
   const theme = useAppStore((s) => s.theme);
+  const editorScale = useAppStore((s) => s.editorScale);
+  const previewScale = useAppStore((s) => s.previewScale);
+  const setEditorScale = useAppStore((s) => s.setEditorScale);
+  const setPreviewScale = useAppStore((s) => s.setPreviewScale);
   const setTheme = useAppStore((s) => s.setTheme);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
@@ -245,6 +253,25 @@ export function StatusBar() {
           <SaveIcon size={11} />
           Save
         </button>
+      )}
+      {/* Zoom readouts appear only while a region is off 100%. A permanently
+          visible "100%" teaches nothing and costs a slot in a crowded bar —
+          the same reasoning as the Save button, which exists only while the
+          buffer is dirty. Click resets that region. */}
+      {([
+        ['Editor', editorScale, setEditorScale] as const,
+        ['Preview', previewScale, setPreviewScale] as const,
+      ]).map(([label, scale, reset]) =>
+        scale === 1 ? null : (
+          <button
+            key={label}
+            onClick={() => reset(1)}
+            title={`${label} zoom — click to reset to 100%`}
+            className="h-full px-1.5 flex items-center shrink-0 cursor-pointer transition-colors tabular-nums hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+          >
+            {label} {Math.round(scale * 100)}%
+          </button>
+        ),
       )}
       <select
         value={theme}

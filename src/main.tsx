@@ -9,6 +9,7 @@ import { markConfigHydrated, configHydrated } from './lib/hydration';
 import { drainLaunchFiles, initSystemOpenListener } from './lib/open-from-system';
 import { initCloseGuard } from './lib/close-guard';
 import { initFileWatcher } from './lib/file-watcher';
+import { initZoom } from './lib/zoom';
 import type { ThemeName } from './lib/types';
 
 // Entry module — editing this file forces a full vite reload (useful when a
@@ -87,6 +88,10 @@ initCloseGuard();
 // External-change detection for open tabs (watch set + focus reconcile) —
 // same module-scope rule: an App effect would double-count every write.
 initFileWatcher();
+
+// Per-region zoom (Ctrl+wheel, Ctrl+= / − / 0) — module scope for the same
+// reason, and it restores the persisted scales onto the document before paint.
+initZoom();
 
 // Repo-monitor refresh wiring (pin-list subscription + focus listener)
 // lives in workspaceStore next to refreshPinStatuses — hydration's
