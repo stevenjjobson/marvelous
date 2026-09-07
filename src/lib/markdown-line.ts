@@ -48,8 +48,6 @@ export interface LineFacts {
   hangCh: number;
   /** Task items only: the box is ticked. */
   checked: boolean;
-  /** Ordered items only: the number as written, for the minimap glyph. */
-  ordinal: string;
 }
 
 const HEADING = /^(#{1,6})\s/;
@@ -61,7 +59,7 @@ const BULLET = /^(\s*)([-*+])\s+/;
 
 const PLAIN: LineFacts = {
   kind: 'plain', indent: 0, contentFrom: 0, headingLevel: 0,
-  hangCh: 0, checked: false, ordinal: '',
+  hangCh: 0, checked: false,
 };
 
 /** Classify one line of markdown SOURCE. Pure and allocation-light — the
@@ -93,7 +91,7 @@ export function classifySourceLine(text: string): LineFacts {
     return {
       ...PLAIN, kind: 'ordered', indent: o[1].length, contentFrom: o[0].length,
       // digits + the `.` or `)` + one space
-      hangCh: o[1].length + o[2].length + 2, ordinal: o[2],
+      hangCh: o[1].length + o[2].length + 2,
     };
   }
 

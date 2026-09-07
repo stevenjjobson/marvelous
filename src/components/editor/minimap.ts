@@ -1503,8 +1503,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // Blockquote: the classic quote rule at the marker position;
           // quoted text renders slightly more muted, past the marker.
           if (lineFacts.kind === 'quote') {
+            ctx.fillStyle = accent;
             ctx.globalAlpha = 0.55 * dim;
             ctx.fillRect(glyphX, yTop, 1.5, blockH);
+            ctx.fillStyle = textColor;
             ctx.globalAlpha = 0.25 * dim;
             drawRuns(text, lineFacts.contentFrom, yTop, Math.max(1, blockH - 0.4));
             continue;
@@ -1514,32 +1516,59 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // (filled = checked), ordered items draw their actual number when
           // the row is tall enough to carry a digit. Text bars then start
           // AFTER the marker so the glyph isn't buried under its own bar.
-          // A PLAIN bullet deliberately keeps scanFrom at 0, as it always has:
-          // it draws no glyph of its own, so starting its bars past the marker
-          // would drop the `- ` out of the silhouette with nothing standing in
-          // for it.
+          // One marker vocabulary for every list kind — SHAPE carries the kind,
+          // and the glyph ALWAYS draws. Two things follow, and both were bugs.
+          //
+          // The marker columns now belong to the glyph in every branch, so
+          // scanFrom skips them uniformly. Before, an ordered item skipped them
+          // unconditionally while its digit was gated on `blockH >= 4` — and
+          // MODE_ROW_PX tops out at 3px, so a single-line item could never
+          // clear that gate in any mode and left a blank notch exactly where
+          // its number was supposed to be. A plain bullet had the opposite
+          // problem: no glyph at all, its `- ` drawn as ordinary prose bars, so
+          // a bulleted list was indistinguishable from paragraphs.
+          //
+          // And no literal text. This file's own premise is that a glyph at
+          // ~1.25px per column is not a readable letter and INK DENSITY is what
+          // reads — a 4px digit was arguing with that, and only ever appeared
+          // on the subset of items long enough to wrap. Shape-encodes-kind is
+          // the rule the pin glyphs already follow (ui.md), for the same reason
+          // a 4px search tick could not be carried by hue alone.
+          // Markers wear --color-accent, resolved at draw time like every other
+          // colour here, so they follow a theme switch with the rest of the
+          // panel. That is also the colour a list marker already has in the
+          // other two surfaces — ::marker in prose.css and .cm-lp-bullet /
+          // .cm-lp-olmark in the live view — so one document reads the same way
+          // whichever of the three you are looking at. fillStyle is restored
+          // before the text runs; leaving it set would paint the prose accent.
           let scanFrom = 0;
           if (lineFacts.kind === 'task') {
             const s = Math.max(2.5, Math.min(4.5, blockH));
             const gy = yTop + Math.max(0, (blockH - s) / 2);
+            ctx.fillStyle = accent;
             ctx.globalAlpha = 0.75 * dim;
             if (lineFacts.checked) {
               ctx.fillRect(glyphX, gy, s, s);
             } else {
-              ctx.strokeStyle = ctx.fillStyle as string;
+              ctx.strokeStyle = accent;
               ctx.lineWidth = 0.75;
               ctx.strokeRect(glyphX + 0.4, gy + 0.4, s - 0.8, s - 0.8);
             }
+            ctx.fillStyle = textColor;
             ctx.globalAlpha = 0.3 * dim;
             scanFrom = lineFacts.contentFrom;
-          } else if (lineFacts.kind === 'ordered') {
-            if (blockH >= 4) {
-              ctx.globalAlpha = 0.8 * dim;
-              ctx.font = `${Math.min(7, Math.max(4, Math.round(blockH)))}px monospace`;
-              ctx.textBaseline = 'top';
-              ctx.fillText(lineFacts.ordinal, glyphX, yTop);
-              ctx.globalAlpha = 0.3 * dim;
-            }
+          } else if (lineFacts.kind === 'ordered' || lineFacts.kind === 'bullet') {
+            // Wide-and-thin for ordered, small-and-square for unordered. Two
+            // dots of differing size would be one blur at 2px; a dash against a
+            // dot stays apart.
+            const ordered = lineFacts.kind === 'ordered';
+            const w = ordered ? 2.5 : 1.5;
+            const h = ordered ? 1 : 1.5;
+            ctx.fillStyle = accent;
+            ctx.globalAlpha = 0.75 * dim;
+            ctx.fillRect(glyphX, yTop + Math.max(0, (blockH - h) / 2), w, h);
+            ctx.fillStyle = textColor;
+            ctx.globalAlpha = 0.3 * dim;
             scanFrom = lineFacts.contentFrom;
           }
 
