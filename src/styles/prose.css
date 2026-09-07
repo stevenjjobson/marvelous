@@ -32,6 +32,9 @@
    * reading width, down to 14px in a narrow split where a fixed step would
    * eat the line. */
   --prose-indent: clamp(14px, 4cqi, 26px);
+  /* Checkbox plus its gap — the width a task item's text is pushed right by,
+   * and therefore the hanging indent its wrapped lines need. */
+  --prose-task-gutter: 19px;
 
   font-size: 14px;
   line-height: 1.65;
@@ -159,14 +162,27 @@
   font-size: 1.15em;
 }
 
-/* A task item's checkbox IS its marker — a disc beside it is noise. */
+/* A task item's checkbox IS its marker — a disc beside it is noise.
+ *
+ * Dropping the marker makes the checkbox ordinary inline content, so a wrapped
+ * line returns to the item's left edge and sits under the BOX rather than under
+ * the text — the hanging indent every other item just gained, lost again on the
+ * one item type that never had a marker to hang. text-indent/padding-inline-
+ * start restore it: the pair cancels on the first line and offsets the rest. */
 .prose-custom li:has(> input[type='checkbox']) {
   list-style: none;
+  text-indent: calc(var(--prose-task-gutter) * -1);
+  padding-inline-start: var(--prose-task-gutter);
 }
 
+/* Sized explicitly so the gutter above is exact. Chromium's default checkbox
+ * carries its own `margin: 3px 0.5ex`, which would put the text column a few
+ * unpredictable pixels off whatever the gutter claimed. */
 .prose-custom li > input[type='checkbox'] {
   accent-color: var(--color-accent);
-  margin-inline-end: 6px;
+  width: 13px;
+  height: 13px;
+  margin: 0 calc(var(--prose-task-gutter) - 13px) 0 0;
   vertical-align: baseline;
 }
 
