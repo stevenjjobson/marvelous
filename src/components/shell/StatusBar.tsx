@@ -3,6 +3,7 @@ import { Keyboard, PanelLeftClose, PanelLeftOpen, Save as SaveIcon } from 'lucid
 import { useAppStore } from '../../stores/appStore';
 import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
+import { zoomStep, zoomReset } from '../../lib/zoom';
 
 /** Human label for the status bar: language-data name for code files
  *  (e.g. "Rust", "Python"), the editor language otherwise. */
@@ -139,8 +140,6 @@ export function StatusBar() {
   const theme = useAppStore((s) => s.theme);
   const editorScale = useAppStore((s) => s.editorScale);
   const previewScale = useAppStore((s) => s.previewScale);
-  const setEditorScale = useAppStore((s) => s.setEditorScale);
-  const setPreviewScale = useAppStore((s) => s.setPreviewScale);
   const setTheme = useAppStore((s) => s.setTheme);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
@@ -254,25 +253,39 @@ export function StatusBar() {
           Save
         </button>
       )}
-      {/* Zoom readouts appear only while a region is off 100%. A permanently
-          visible "100%" teaches nothing and costs a slot in a crowded bar —
-          the same reasoning as the Save button, which exists only while the
-          buffer is dirty. Click resets that region. */}
-      {([
-        ['Editor', editorScale, setEditorScale] as const,
-        ['Preview', previewScale, setPreviewScale] as const,
-      ]).map(([label, scale, reset]) =>
-        scale === 1 ? null : (
-          <button
-            key={label}
-            onClick={() => reset(1)}
-            title={`${label} zoom — click to reset to 100%`}
-            className="h-full px-1.5 flex items-center shrink-0 cursor-pointer transition-colors tabular-nums hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+      {/* Zoom. Present whenever a document is, NOT only when it is off 100%:
+          Ctrl+wheel and Ctrl+= / − / 0 are undiscoverable on their own, so a
+          readout that appeared only once you had already zoomed left nothing to
+          find the feature WITH. The Save button can hide while clean because
+          Ctrl+S and the toolbar still announce saving; zoom had no other
+          surface at all.
+
+          It acts on whichever pane the current mode is showing — preview mode
+          on the preview, every other mode on the editor, since in split the
+          editor is the surface being worked in. Steps and clamping come from
+          lib/zoom so the button and the gesture cannot disagree, and so the
+          editor's follow-up requestMeasure is not forgotten here. */}
+      {active && !active.viewerKind && (() => {
+        const region = editorMode === 'preview' ? 'preview' : 'editor';
+        const scale = region === 'preview' ? previewScale : editorScale;
+        const btn = 'h-full px-1 flex items-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]';
+        return (
+          <div
+            className="h-full flex items-center shrink-0"
+            title={`${region === 'preview' ? 'Preview' : 'Editor'} zoom — Ctrl+wheel, or Ctrl+= / Ctrl+− / Ctrl+0`}
           >
-            {label} {Math.round(scale * 100)}%
-          </button>
-        ),
-      )}
+            <button className={btn} onClick={() => zoomStep(region, -1)} aria-label="Zoom out">−</button>
+            <button
+              className={`${btn} tabular-nums`}
+              onClick={() => zoomReset(region)}
+              aria-label="Reset zoom to 100%"
+            >
+              {Math.round(scale * 100)}%
+            </button>
+            <button className={btn} onClick={() => zoomStep(region, 1)} aria-label="Zoom in">+</button>
+          </div>
+        );
+      })()}
       <select
         value={theme}
         onChange={(e) => {

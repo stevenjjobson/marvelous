@@ -16,7 +16,8 @@
 import { useAppStore } from '../stores/appStore';
 import { getActiveEditorView } from '../components/editor/editorViewRef';
 
-type Region = 'editor' | 'preview';
+export type ZoomRegion = 'editor' | 'preview';
+type Region = ZoomRegion;
 
 const MIN = 0.5;
 const MAX = 3.0;
@@ -57,6 +58,18 @@ function apply(region: Region, scale: number): void {
 
 function bump(region: Region, direction: 1 | -1): void {
   apply(region, scaleOf(region) + direction * STEP);
+}
+
+/** One step in or out. Exported for the status-bar control, so the clamping and
+ *  the editor's follow-up requestMeasure live here rather than being repeated
+ *  by every caller that wants to change a scale. */
+export function zoomStep(region: Region, direction: 1 | -1): void {
+  bump(region, direction);
+}
+
+/** Back to 100%. */
+export function zoomReset(region: Region): void {
+  apply(region, 1);
 }
 
 function onWheel(e: WheelEvent): void {
