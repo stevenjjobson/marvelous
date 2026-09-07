@@ -51,4 +51,12 @@ for (const e of openWithExts) {
 }
 for (const e of releasedExts) if (assocExts.includes(e)) fail(`ext '${e}' is both claimed and released — the hook would undo the installer`);
 
+// And the mirror at uninstall. APP_ASSOCIATE backs up the CURRENT default every
+// install, so a reinstall backs up our own ProgID; APP_UNASSOCIATE then restores
+// a value naming a ProgID it just deleted. Measured: after a real uninstall all
+// five claimed exts pointed at ProgIDs that no longer existed. Every claimed ext
+// must be handed back explicitly.
+const unclaimedExts = [...hook.matchAll(/^\s*!insertmacro MV_UNCLAIM\s+"([a-z0-9]+)"/gm)].map((m) => m[1]);
+for (const e of assocExts) if (!unclaimedExts.includes(e)) fail(`claimed ext '${e}' has no MV_UNCLAIM — uninstall would leave it pointing at a deleted ProgID`);
+
 if (process.exitCode !== 1) console.log(`check-ext-sync: OK (${fileExts.size} tree exts, ${codeExts.length} code exts, ${assocExts.length} claimed, ${openWithExts.length} open-with)`);

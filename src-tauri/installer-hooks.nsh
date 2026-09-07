@@ -87,6 +87,28 @@
   Pop $R7
 !macroend
 
+; Uninstall-time counterpart to MV_RELEASE, for a type we DID claim.
+;
+; APP_UNASSOCIATE restores whatever APP_ASSOCIATE backed up. But APP_ASSOCIATE
+; backs up the CURRENT default on every install, so the second install onto the
+; same machine backs up OUR ProgID as its own backup -- and the uninstaller then
+; faithfully restores a value naming the ProgID it is about to delete. Measured
+; after a real uninstall: .md, .markdown, .yaml, .yml and .toml were all left
+; pointing at ProgIDs that no longer existed, with no UserChoice to fall back
+; on, so .md became a dead file type.
+;
+; MV_RELEASE already recognises that self-referential case and deletes the value
+; instead of writing it back; it is simply never reached unless invoked here,
+; AFTER APP_UNASSOCIATE has had its say. A genuine prior default (md_auto_file)
+; is restored by APP_UNASSOCIATE and left alone, because the guard only fires
+; when the current default is still ours.
+!macro MV_UNCLAIM EXT PROGID
+  !insertmacro MV_RELEASE "${EXT}" "${PROGID}"
+  ; MV_RELEASE only clears the backup on the branches it takes. Once the app is
+  ; uninstalled, a Marvelous-namespaced backup value is residue either way.
+  DeleteRegValue SHCTX "Software\Classes\.${EXT}" "${PROGID}_backup"
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; Runs AFTER the generated APP_ASSOCIATE block, so everything below either
   ; adds to what Tauri wrote or corrects it -- never races it.
@@ -171,6 +193,16 @@
   DeleteRegKey /ifempty SHCTX "Software\${PRODUCTNAME}"
 
   DeleteRegKey SHCTX "Software\Classes\.md\ShellNew"
+
+  ; Hand back the five we DID claim. Runs after the generated APP_UNASSOCIATE
+  ; block, so it corrects the self-referential restore described on MV_UNCLAIM
+  ; rather than racing it. Leaving an extension pointing at a ProgID that was
+  ; just deleted is worse than never having claimed it.
+  !insertmacro MV_UNCLAIM "md"       "Marvelous.Markdown"
+  !insertmacro MV_UNCLAIM "markdown" "Marvelous.Markdown"
+  !insertmacro MV_UNCLAIM "yaml"     "Marvelous.YAML"
+  !insertmacro MV_UNCLAIM "yml"      "Marvelous.YAML"
+  !insertmacro MV_UNCLAIM "toml"     "Marvelous.TOML"
 
   DeleteRegValue SHCTX "Software\Classes\.md\OpenWithProgids"       "Marvelous.Markdown"
   DeleteRegValue SHCTX "Software\Classes\.markdown\OpenWithProgids" "Marvelous.Markdown"
