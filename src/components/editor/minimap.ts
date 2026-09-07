@@ -4,6 +4,7 @@ import { syntaxTree, forceParsing } from '@codemirror/language';
 import { StateEffect } from '@codemirror/state';
 import { knownMermaidHeight, pickMermaidTheme } from '../../lib/mermaid-render';
 import { knownWidgetHeight } from '../../lib/widget-heights';
+import { classifySourceLine } from '../../lib/markdown-line';
 import { useAppStore } from '../../stores/appStore';
 import { highlightTree, tagHighlighter, tags as t } from '@lezer/highlight';
 import type { Extension } from '@codemirror/state';
@@ -150,14 +151,31 @@ interface DocLayout { top: Float64Array; totalH: number; rowPx: number }
 
 const NL = String.fromCharCode(10);
 
-// Line-classification patterns shared by the layout model, the band prescan
-// and the semantic draw — one definition so the three passes cannot drift on
-// what counts as a fence, a table row, an image line or a heading.
+// BLOCK-SHAPE patterns shared by the layout model, the band prescan and the
+// semantic draw — one definition so the three passes cannot drift on what
+// counts as a fence, a table row or an image line.
+//
+// LINE-PREFIX classification — heading, quote, list, task — is a different
+// concern and lives in lib/markdown-line. It moved there because the live
+// preview's decoration builder needs the same answers and cannot import this
+// module (MarkdownEditor imports minimap, not the reverse), and because the
+// draw pass below had grown its own private copies of all four.
 const FENCE_RE = /^\s*(```|~~~)/;
 const MERMAID_RE = /^\s*(```|~~~)\s*mermaid/i;
 const TABLE_RE = /^\s*\|/;
 const IMG_RE = /!\[[^\]]*\]\(([^)]+)\)/;
-const HEAD_RE = /^(#{1,6})\s/;
+
+/** Floor under any column count. A divisor that reaches zero yields Infinity
+ *  rows, which propagates through the `top` prefix sum as NaN and degrades the
+ *  binary search behind lineAtPanelY — so the failure lands on the click and
+ *  drag contract this panel promises, not merely on its fidelity. Clamped at
+ *  construction so no division site has to defend itself. */
+const MIN_COLS = 20;
+
+/** `.cm-lp-quote`: 3px border + 10px padding. Unlike a list's hanging indent
+ *  there is no compensating text-indent, so a quote gives this up on EVERY
+ *  row rather than on continuations only. */
+const QUOTE_INSET_PX = 13;
 
 /** Rendered line-box height of a live-preview heading as a multiple of a plain
  *  line, indexed 1..6 by level. Derived from `.cm-lp-hline1..6` in
@@ -545,7 +563,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const pxScale = baseRow / lineHpx; // measured editor px -> panel px
         const charW = Math.max(view.defaultCharacterWidth, 1);
         const contentW = Math.max(80, view.contentDOM.clientWidth - minimapClearancePx(mode) - 16);
-        const wrapCols = Math.max(20, Math.floor(contentW / charW));
+        const wrapCols = Math.max(MIN_COLS, Math.floor(contentW / charW));
+        const quoteInsetCols = Math.ceil(QUOTE_INSET_PX / charW);
         const bucket = pickMermaidTheme(useAppStore.getState().theme);
 
         // Per-line heights in panel px, then prefix-summed into tops.
@@ -623,9 +642,26 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               hRow[i] = (known ? known * pxScale : baseRow * 6) + baseRow;
               continue;
             }
-            const rows = Math.max(1, Math.ceil(text.length / wrapCols));
-            const headM = livePreview ? HEAD_RE.exec(text) : null;
-            const headingScale = headM ? HEAD_ROW_SCALE[headM[1].length] : 1;
+            // Row count from the line's OWN geometry rather than one uniform
+            // width. The hanging indent pairs padding-left with a negative
+            // text-indent, so the FIRST row keeps the full width and only the
+            // continuations are inset — charging the hang to row 1 as well
+            // would report a one-row list item, the commonest list line there
+            // is, as two. A quote has no such compensation and loses its inset
+            // on every row, which is why colsRest derives from colsFirst.
+            const facts = classifySourceLine(text);
+            const colsFirst = Math.max(
+              MIN_COLS,
+              wrapCols - (livePreview && facts.kind === 'quote' ? quoteInsetCols : 0),
+            );
+            const colsRest = Math.max(MIN_COLS, colsFirst - (livePreview ? facts.hangCh : 0));
+            const rows = Math.min(
+              MAX_WRAP_ROWS,
+              1 + Math.ceil(Math.max(0, text.length - colsFirst) / colsRest),
+            );
+            const headingScale = livePreview && facts.headingLevel
+              ? HEAD_ROW_SCALE[facts.headingLevel]
+              : 1;
             hRow[i] = rows * baseRow * headingScale;
           }
           closeTable();
@@ -1456,18 +1492,21 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             continue;
           }
 
-          const isHeading = /^#{1,6}\s/.test(text);
+          const lineFacts = classifySourceLine(text);
+          const isHeading = lineFacts.kind === 'heading';
           ctx.fillStyle = isHeading ? accent : textColor;
           ctx.globalAlpha = (isHeading ? 0.85 : 0.3) * dim;
+          // Where a marker glyph sits: the line's own indent, capped so a
+          // deeply indented line cannot push its glyph off the panel.
+          const glyphX = left + Math.min(lineFacts.indent, 40) * charW;
 
           // Blockquote: the classic quote rule at the marker position;
           // quoted text renders slightly more muted, past the marker.
-          const quoteM = /^(\s*)((?:>\s*)+)/.exec(text);
-          if (quoteM) {
+          if (lineFacts.kind === 'quote') {
             ctx.globalAlpha = 0.55 * dim;
-            ctx.fillRect(left + Math.min(quoteM[1].length, 40) * charW, yTop, 1.5, blockH);
+            ctx.fillRect(glyphX, yTop, 1.5, blockH);
             ctx.globalAlpha = 0.25 * dim;
-            drawRuns(text, quoteM[0].length, yTop, Math.max(1, blockH - 0.4));
+            drawRuns(text, lineFacts.contentFrom, yTop, Math.max(1, blockH - 0.4));
             continue;
           }
 
@@ -1475,32 +1514,33 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           // (filled = checked), ordered items draw their actual number when
           // the row is tall enough to carry a digit. Text bars then start
           // AFTER the marker so the glyph isn't buried under its own bar.
+          // A PLAIN bullet deliberately keeps scanFrom at 0, as it always has:
+          // it draws no glyph of its own, so starting its bars past the marker
+          // would drop the `- ` out of the silhouette with nothing standing in
+          // for it.
           let scanFrom = 0;
-          const todoM = /^(\s*)[-*+]\s+\[([ xX])\]\s?/.exec(text);
-          const numM = todoM ? null : /^(\s*)(\d{1,3})[.)]\s+/.exec(text);
-          if (todoM) {
+          if (lineFacts.kind === 'task') {
             const s = Math.max(2.5, Math.min(4.5, blockH));
-            const gx = left + Math.min(todoM[1].length, 40) * charW;
             const gy = yTop + Math.max(0, (blockH - s) / 2);
             ctx.globalAlpha = 0.75 * dim;
-            if (todoM[2] !== ' ') {
-              ctx.fillRect(gx, gy, s, s);
+            if (lineFacts.checked) {
+              ctx.fillRect(glyphX, gy, s, s);
             } else {
               ctx.strokeStyle = ctx.fillStyle as string;
               ctx.lineWidth = 0.75;
-              ctx.strokeRect(gx + 0.4, gy + 0.4, s - 0.8, s - 0.8);
+              ctx.strokeRect(glyphX + 0.4, gy + 0.4, s - 0.8, s - 0.8);
             }
             ctx.globalAlpha = 0.3 * dim;
-            scanFrom = todoM[0].length;
-          } else if (numM) {
+            scanFrom = lineFacts.contentFrom;
+          } else if (lineFacts.kind === 'ordered') {
             if (blockH >= 4) {
               ctx.globalAlpha = 0.8 * dim;
               ctx.font = `${Math.min(7, Math.max(4, Math.round(blockH)))}px monospace`;
               ctx.textBaseline = 'top';
-              ctx.fillText(numM[2], left + Math.min(numM[1].length, 40) * charW, yTop);
+              ctx.fillText(lineFacts.ordinal, glyphX, yTop);
               ctx.globalAlpha = 0.3 * dim;
             }
-            scanFrom = numM[0].length;
+            scanFrom = lineFacts.contentFrom;
           }
 
           // Visual-row estimate from layout height, clamped by what the

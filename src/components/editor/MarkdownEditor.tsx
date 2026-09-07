@@ -15,6 +15,7 @@ import { useAppStore } from '../../stores/appStore';
 import { setActiveEditorView, clearActiveEditorView } from './editorViewRef';
 import { openFileByPath } from '../../lib/open-file';
 import { stripDfdLayers } from '../../lib/dfd';
+import { classifySourceLine } from '../../lib/markdown-line';
 import { basename } from '../../lib/path';
 import { wikilinkRe, resolveWikilink } from '../../lib/wikilink';
 import type { MarkdownFileEntry } from '../../lib/types';
@@ -763,6 +764,12 @@ const cursorTracker = EditorView.updateListener.of((u) => {
 // divergence: a setext heading gets an H-glyph but won't appear in the outline.
 //
 // Structural typing avoids importing SyntaxNode from the transitive @lezer/common.
+//
+// Deliberately NOT lib/markdown-line's classifySourceLine, despite the shared
+// question. This one reads the TREE, which is what makes it fence-aware; that
+// one reads source text and exists for callers with no tree — the minimap lays
+// out the whole document, and CodeMirror has parsed nothing off screen. Keep
+// both.
 interface NodeLike { readonly name: string; readonly parent: NodeLike | null; }
 
 function classifyLine(state: EditorState, linePos: number): { text: string; cls: string } | null {
@@ -1231,14 +1238,23 @@ function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms
               // Applied in reveal mode too. The columns are identical either
               // way, and an indent that appeared and vanished as the caret
               // crossed the line would be worse than one that is a shade off.
-              const lineFrom = state.doc.lineAt(listMark.from).from;
-              const hang = (listMark.from - lineFrom) + (listMark.to - listMark.from) + 1;
-              style.push(
-                Decoration.line({
-                  class: 'cm-lp-hang',
-                  attributes: { style: `--hang:${hang}ch` },
-                }).range(lineFrom),
-              );
+              //
+              // The number comes from lib/markdown-line rather than from the
+              // parse tree, because the MINIMAP has to arrive at the same one
+              // to measure these lines correctly and cannot see decorations —
+              // it lays out the whole document, including everything off
+              // screen, where no decoration exists. Two derivations of one
+              // number is how they would drift.
+              const line = state.doc.lineAt(listMark.from);
+              const hang = classifySourceLine(line.text).hangCh;
+              if (hang > 0) {
+                style.push(
+                  Decoration.line({
+                    class: 'cm-lp-hang',
+                    attributes: { style: `--hang:${hang}ch` },
+                  }).range(line.from),
+                );
+              }
             }
             if (!reveal) {
               const mk = listMark;
