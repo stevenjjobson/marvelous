@@ -1168,10 +1168,21 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           if (perChar) {
             ctx.imageSmoothingEnabled = true;
             const rowH = Math.max(1, rowPx);
+            // Text keeps its COLUMN. Drawing the slice from column 0 put it
+            // back over the marker the caller had just skipped past, so a dot,
+            // dash or checkbox was painted and then buried — visible only in
+            // silhouette, whose run path always positioned by true column. It
+            // also flattened every indent to zero here, which is why nesting
+            // could not be read in these two modes at all.
+            //
+            // The offset costs columns, so the wrap arithmetic has to spend
+            // what is left rather than the full width — the same correction
+            // buildLayout makes for a hanging indent, for the same reason.
+            const cols = Math.max(1, COLS - startChar);
             const rows = Math.max(1, Math.min(
               MAX_WRAP_ROWS,
               Math.max(1, Math.round(h / rowH)),
-              Math.ceil((text.length - startChar) / COLS),
+              Math.ceil((text.length - startChar) / cols),
             ));
             const step = h / rows;
             const perRow = Math.max(1, Math.ceil((text.length - startChar) / rows));
@@ -1179,8 +1190,10 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             for (let r = 0; r < rows; r++) {
               const from = startChar + r * perRow;
               if (from >= text.length) break;
+              // Every row starts at the same column, first and continuations
+              // alike — which is what a hanging indent looks like.
               drawChars(text, from, Math.min(text.length, from + perRow),
-                0, y + r * step, cellH, baseFill as string);
+                startChar, y + r * step, cellH, baseFill as string);
             }
             ctx.fillStyle = baseFill;
             ctx.globalAlpha = baseAlpha;
