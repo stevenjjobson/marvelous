@@ -26,6 +26,7 @@ import {
   knownMermaidHeight, recordMermaidHeight, prewarmMermaid,
 } from '../../lib/mermaid-render';
 import { recordWidgetHeight, knownWidgetHeight } from '../../lib/widget-heights';
+import { isBlocked as imageBlocked, approveRemoteImage, imageHost } from '../../lib/remote-images';
 import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/pan-zoom';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
@@ -378,6 +379,21 @@ export const editorTheme = EditorView.theme({
   '.cm-lp-img-fallback': {
     color: 'var(--color-text-muted)',
     fontStyle: 'italic',
+  },
+  // Held-back remote image. Reads as an affordance rather than an error: the
+  // image is fine, it just has not been asked for yet.
+  '.cm-lp-img-gate': {
+    font: 'inherit',
+    color: 'var(--color-text-secondary)',
+    backgroundColor: 'var(--color-bg-secondary)',
+    border: '1px dashed var(--color-border)',
+    borderRadius: 'var(--radius-sm)',
+    padding: '2px 8px',
+    cursor: 'pointer',
+  },
+  '.cm-lp-img-gate:hover': {
+    color: 'var(--color-text-primary)',
+    borderColor: 'var(--color-accent)',
   },
   '.cm-lp-strong': { fontWeight: 'bold' },
   '.cm-lp-em': { fontStyle: 'italic' },
@@ -1005,10 +1021,12 @@ class CheckboxWidget extends WidgetType {
 // don't re-read + re-encode the file over IPC.
 const imageDataUrlCache = new Map<string, string>();
 
-// Inline image render for a markdown `![alt](src)` in live-preview. Remote http(s)
-// (and data:) URLs load directly; local/relative paths are resolved + read to a
-// data URL by the read_image_data_url command (the webview can't load local files).
-// On any failure it degrades to an alt-text placeholder, never a broken-image icon.
+// Inline image render for a markdown `![alt](src)` in live-preview. `data:` URLs
+// load directly; local/relative paths are resolved + read to a data URL by the
+// read_image_data_url command (the webview can't load local files); remote
+// http(s) URLs are held behind a click (lib/remote-images) because fetching one
+// reaches a host the reader never chose to contact. On any failure it degrades
+// to an alt-text placeholder, never a broken-image icon.
 class ImageWidget extends WidgetType {
   url: string;
   alt: string;
@@ -1044,20 +1062,41 @@ class ImageWidget extends WidgetType {
         write: (h: number) => recordWidgetHeight(this.key, h),
       });
     };
-    if (/^(https?:|data:)/i.test(this.url)) {
-      img.src = this.url;
-    } else {
-      const base = useEditorStore.getState().activeTabPath ?? '';
-      const key = `${base}|${this.url}`;
-      const cached = imageDataUrlCache.get(key);
-      if (cached) {
-        img.src = cached;
+    const load = () => {
+      if (/^(https?:|data:)/i.test(this.url)) {
+        img.src = this.url;
       } else {
-        invoke<string>('read_image_data_url', { baseFile: base, src: this.url })
-          .then((dataUrl) => { imageDataUrlCache.set(key, dataUrl); img.src = dataUrl; })
-          .catch((e) => fallback(e));
+        const base = useEditorStore.getState().activeTabPath ?? '';
+        const key = `${base}|${this.url}`;
+        const cached = imageDataUrlCache.get(key);
+        if (cached) {
+          img.src = cached;
+        } else {
+          invoke<string>('read_image_data_url', { baseFile: base, src: this.url })
+            .then((dataUrl) => { imageDataUrlCache.set(key, dataUrl); img.src = dataUrl; })
+            .catch((e) => fallback(e));
+        }
       }
+    };
+    // A remote image is not fetched until the reader asks for it — see
+    // lib/remote-images. The placeholder replaces itself with the <img>, so
+    // the onload measurement above still runs and the height map learns the
+    // real height exactly as it did before; it just learns it later.
+    if (imageBlocked(this.url)) {
+      const gate = document.createElement('button');
+      gate.type = 'button';
+      gate.className = 'cm-lp-img-gate';
+      gate.textContent = `🖼 Load image from ${imageHost(this.url)}`;
+      gate.title = this.url;
+      gate.onclick = (e) => {
+        e.preventDefault();
+        approveRemoteImage(this.url);
+        gate.replaceWith(img);
+        load();
+      };
+      return gate;
     }
+    load();
     return img;
   }
   ignoreEvent() { return true; }
@@ -1842,6 +1881,12 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
       const m = /!\[[^\]]*\]\(([^)]+)\)/.exec(line);
       if (!m) continue;
       const url = m[1];
+      // The sharpest edge of automatic remote loading was here rather than in
+      // the widget: this pass runs AHEAD of the viewport, so opening a note
+      // contacted every host it mentioned, including for images the reader
+      // never scrolled to. Skipped without marking it requested, so the pass
+      // picks the image up normally once the reader approves it.
+      if (imageBlocked(url)) continue;
       const key = `imgwarm|${url}`;
       if (this.requested.has(key) || knownWidgetHeight(`img|${url}`) !== null) continue;
       if (started >= PREWARM_PER_PASS) { remaining = true; break; }

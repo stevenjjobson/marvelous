@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -15,9 +15,35 @@ const MermaidBlock = lazy(() =>
   import('./MermaidBlock').then((m) => ({ default: m.MermaidBlock })),
 );
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { isBlocked, approveRemoteImage, imageHost } from '../../lib/remote-images';
 
 interface MarkdownPreviewProps {
   content: string;
+}
+
+/**
+ * An image whose source is remote is not fetched until the reader asks for it —
+ * see lib/remote-images for why the gate lives in the app rather than in the
+ * Content-Security-Policy. `data:` and local sources render straight through.
+ *
+ * The approval set is module-scope and shared with the live view, so an image
+ * approved in either pane stays approved in the other; the initial state reads
+ * it rather than assuming blocked, which is what stops an already-approved
+ * image from re-gating when the preview remounts on a mode switch.
+ */
+function GatedImage({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
+  const [show, setShow] = useState(() => !src || !isBlocked(src));
+  if (!src || show) return <img src={src} alt={alt} title={title} />;
+  return (
+    <button
+      type="button"
+      title={src}
+      onClick={() => { approveRemoteImage(src); setShow(true); }}
+      className="text-[var(--color-text-secondary)] bg-[var(--color-bg-secondary)] border border-dashed border-[var(--color-border)] rounded-[var(--radius-sm)] px-2 py-0.5 cursor-pointer hover:text-[var(--color-text-primary)] hover:border-[var(--color-accent)]"
+    >
+      🖼 Load image from {imageHost(src)}
+    </button>
+  );
 }
 
 /**
@@ -121,8 +147,12 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
           pre: ({ children }) => <>{children}</>,
           // Headings carry an id and nothing else — the id is behaviour (the
           // OutlineBar scrolls to it), the rest is typography and lives in
-          // prose.css. p / ul / ol / blockquote / hr / img have no behaviour at
-          // all, so they are absent here and styled as plain elements.
+          // prose.css. p / ul / ol / blockquote / hr have no behaviour at all,
+          // so they are absent here and styled as plain elements.
+          // img has exactly one: a remote source waits for a click.
+          img: ({ src, alt, title }) => (
+            <GatedImage src={typeof src === 'string' ? src : undefined} alt={alt} title={title} />
+          ),
           h1: ({ children }) => <h1 id={slugifyHeading(childrenToText(children))}>{children}</h1>,
           h2: ({ children }) => <h2 id={slugifyHeading(childrenToText(children))}>{children}</h2>,
           h3: ({ children }) => <h3 id={slugifyHeading(childrenToText(children))}>{children}</h3>,
