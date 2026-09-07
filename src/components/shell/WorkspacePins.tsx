@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ExternalLink, Folder, FolderOpen, GitBranch, Library, PinOff, Plus, RefreshCw, Terminal } from 'lucide-react';
+import { Copy, ExternalLink, Folder, GitBranch, Library, PinOff, Plus, RefreshCw, Terminal } from 'lucide-react';
 import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { chooseFolder } from '../../lib/config';
@@ -59,15 +59,19 @@ export function WorkspacePins() {
   const refreshPinStatuses = useWorkspaceStore((s) => s.refreshPinStatuses);
   const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
 
-  // The three ways to open a pin sit together: as a workspace here, or handed
-  // to the OS. Both OS commands are the ones the file trees and the git badge
-  // already call, with the labels they already use — a pin is a folder, and a
-  // folder should offer the same vocabulary wherever it is right-clicked.
-  // Neither is gated on git: they work on a plain folder as well as a repo.
+  // No "Open as Workspace" entry: a plain click on the chip already does that,
+  // and a menu whose first item repeats the gesture that opened it teaches the
+  // reader nothing. What is left is what a click CANNOT do — hand the folder to
+  // the OS, take its path, refresh it, or drop it.
+  //
+  // The three path actions are the ones both file trees and the git badge
+  // already call, with the labels they already use: a pin is a folder, and a
+  // folder should answer the same way wherever it is right-clicked. None is
+  // gated on git — they work on a plain pinned folder as well as on a repo.
   const menuItems = (path: string): ContextMenuItem[] => [
-    { label: 'Open as Workspace', icon: FolderOpen, action: () => void openWorkspaceAndRemember(path) },
     { label: 'Open folder in system explorer', icon: ExternalLink, action: () => void invoke('reveal_in_explorer', { path }) },
     { label: 'Open in terminal', icon: Terminal, action: () => void invoke('open_in_shell', { path }) },
+    { label: 'Copy path', icon: Copy, action: () => void navigator.clipboard.writeText(path) },
     { divider: true, label: '', action: () => {} },
     { label: 'Refresh git state', icon: RefreshCw, action: () => void refreshPinStatuses() },
     { divider: true, label: '', action: () => {} },
