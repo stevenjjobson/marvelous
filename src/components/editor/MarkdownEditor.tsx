@@ -369,6 +369,13 @@ export const editorTheme = EditorView.theme({
     marginRight: '0.4ch',
     accentColor: 'var(--color-accent)',
   },
+  // The widget's stable root (see ImageWidget.toDOM). Sized like the image it
+  // usually contains so wrapping the img in it changes no layout.
+  '.cm-lp-img-wrap': {
+    display: 'inline-block',
+    maxWidth: '100%',
+    verticalAlign: 'top',
+  },
   '.cm-lp-img': {
     maxWidth: '100%',
     maxHeight: `${LP_IMG_MAX_HEIGHT}px`,
@@ -1038,6 +1045,16 @@ class ImageWidget extends WidgetType {
   get key() { return `img|${this.url}`; }
   get estimatedHeight() { return knownWidgetHeight(this.key) ?? -1; }
   toDOM(view: EditorView) {
+    // STABLE ROOT, swapped children — never replace this element itself.
+    // CodeMirror's DOMObserver ignores a mutation whose target resolves to a
+    // widget (readMutation: `if (!tile || tile.isWidget()) return null`), but
+    // replacing the widget's own node makes the mutation target the LINE, which
+    // it then reconciles by reading the DOM back — deleting the source text the
+    // widget stood for. Measured: a click that swapped this element for the
+    // <img> deleted the `![alt](src)` line out of the buffer and left the tab
+    // dirty. Every state this widget can be in is a child of this span.
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-lp-img-wrap';
     const img = document.createElement('img');
     img.className = 'cm-lp-img';
     img.alt = this.alt;
@@ -1048,7 +1065,7 @@ class ImageWidget extends WidgetType {
       span.textContent = err
         ? `🖼 ${this.alt || this.url} — ${err instanceof Error ? err.message : String(err)}`
         : `🖼 ${this.alt || this.url}`;
-      img.replaceWith(span);
+      wrap.replaceChildren(span);
     };
     img.onerror = () => fallback();
     // Decoding is async, so the height at mount is zero and the real one
@@ -1091,13 +1108,15 @@ class ImageWidget extends WidgetType {
       gate.onclick = (e) => {
         e.preventDefault();
         approveRemoteImage(this.url);
-        gate.replaceWith(img);
+        wrap.replaceChildren(img);
         load();
       };
-      return gate;
+      wrap.appendChild(gate);
+      return wrap;
     }
+    wrap.appendChild(img);
     load();
-    return img;
+    return wrap;
   }
   ignoreEvent() { return true; }
 }
