@@ -340,6 +340,14 @@ export const editorTheme = EditorView.theme({
   // 1.5 and grow the line box, so list lines would sit taller than plain ones
   // and CM6's height map — which positions both gutters and the minimap — would
   // measure a document with uneven rhythm.
+  // Hanging indent for a wrapped list item. --hang is written per line by the
+  // live-preview plugin in `ch`, so the pair cancels on the first line (which
+  // still carries its own leading whitespace as content) and offsets every
+  // wrapped line to the item's text column.
+  '.cm-lp-hang': {
+    textIndent: 'calc(var(--hang, 0ch) * -1)',
+    paddingLeft: 'var(--hang, 0ch)',
+  },
   '.cm-lp-bullet, .cm-lp-olmark': {
     color: 'var(--color-accent)',
     fontWeight: '600',
@@ -348,10 +356,15 @@ export const editorTheme = EditorView.theme({
   },
   // Task-list checkbox (replaces `[ ]`/`[x]`). A replace-widget box, so its margin
   // is layout-safe (unlike padding on an inline MARK, which desyncs measurement).
+  // Sized in `ch` to occupy exactly the 2 columns the hidden `- ` gave up, so a
+  // task item's wrapped lines land on the same column as a plain bullet's (see
+  // .cm-lp-hang). 1.6ch is ~12.5px at the 13px base — near the platform default.
   '.cm-lp-task': {
     cursor: 'pointer',
     verticalAlign: 'middle',
-    marginRight: '4px',
+    width: '1.6ch',
+    height: '1.6ch',
+    marginRight: '0.4ch',
     accentColor: 'var(--color-accent)',
   },
   '.cm-lp-img': {
@@ -1204,8 +1217,31 @@ function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms
             // keeps its source text but gets marked so it can be styled like the
             // bullet. Leading indent is untouched, so nesting is preserved.
             // Descend into the item's content.
+            const listMark = node.node.getChild('ListMark');
+            if (listMark) {
+              // Hanging indent for WRAPPED lines. lineWrapping is on, so without
+              // this a long item's continuation returns to the left margin
+              // instead of sitting under the item's own text — the same fault
+              // list-inside had in the preview. The editor font is monospace, so
+              // `ch` puts the wrap exactly on the text column: leading indent,
+              // plus the marker, plus the space after it. A task item lands on
+              // the same number because its checkbox is sized to occupy exactly
+              // the 2ch its hidden `- ` did.
+              //
+              // Applied in reveal mode too. The columns are identical either
+              // way, and an indent that appeared and vanished as the caret
+              // crossed the line would be worse than one that is a shade off.
+              const lineFrom = state.doc.lineAt(listMark.from).from;
+              const hang = (listMark.from - lineFrom) + (listMark.to - listMark.from) + 1;
+              style.push(
+                Decoration.line({
+                  class: 'cm-lp-hang',
+                  attributes: { style: `--hang:${hang}ch` },
+                }).range(lineFrom),
+              );
+            }
             if (!reveal) {
-              const mk = node.node.getChild('ListMark');
+              const mk = listMark;
               if (node.node.getChild('Task')) {
                 // Task item: hide the `- ` marker entirely — the checkbox (rendered
                 // on the Task node) stands in for it, so no bullet glyph.

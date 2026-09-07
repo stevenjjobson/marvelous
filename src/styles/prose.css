@@ -20,10 +20,18 @@
  */
 
 .prose-custom {
+  /* A container, so the indent below can respond to the PANE's width rather
+   * than the window's. In split view the preview is half as wide as the window
+   * and viewport units would badly overstate the room it has. */
+  container-type: inline-size;
+
   --prose-gap: 12px; /* between blocks */
   --prose-gap-tight: 4px; /* between items of a tight list */
   --prose-gap-loose: 20px; /* above a heading, either side of a rule */
-  --prose-indent: 24px; /* list hanging indent, one level */
+  /* First-level list indent, scaled to the pane: ~24px at a comfortable
+   * reading width, down to 14px in a narrow split where a fixed step would
+   * eat the line. */
+  --prose-indent: clamp(14px, 4cqi, 26px);
 
   font-size: 14px;
   line-height: 1.65;
@@ -103,6 +111,22 @@
  * inside the item that contained it. */
 .prose-custom li > :is(ul, ol) {
   margin-block: var(--prose-gap-tight) 0;
+}
+
+/* Nesting steps DOWN as it deepens. The first level has to announce itself, but
+ * by the third a full-width step is just marching the text across the pane —
+ * and the reader already knows they are deep, because they can see the levels
+ * above. The ratio flattens instead of decaying away, so a deep list stays
+ * distinguishable rather than collapsing into one column; past the fourth level
+ * it holds steady, which is far beyond where prose stays readable anyway. */
+.prose-custom li > :is(ul, ol) {
+  padding-inline-start: calc(var(--prose-indent) * 0.8);
+}
+.prose-custom li li > :is(ul, ol) {
+  padding-inline-start: calc(var(--prose-indent) * 0.66);
+}
+.prose-custom li li li > :is(ul, ol) {
+  padding-inline-start: calc(var(--prose-indent) * 0.58);
 }
 
 /* Markdown wraps each item of a LOOSE list (blank lines between items) in a
