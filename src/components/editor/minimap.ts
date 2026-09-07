@@ -1559,7 +1559,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             const s = Math.max(2.5, Math.min(4.5, blockH));
             const gy = yTop + Math.max(0, (blockH - s) / 2);
             ctx.fillStyle = accent;
-            ctx.globalAlpha = 0.75 * dim;
+            ctx.globalAlpha = dim;
             if (lineFacts.checked) {
               ctx.fillRect(glyphX, gy, s, s);
             } else {
@@ -1571,15 +1571,21 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             ctx.globalAlpha = 0.3 * dim;
             scanFrom = lineFacts.contentFrom;
           } else if (lineFacts.kind === 'ordered' || lineFacts.kind === 'bullet') {
-            // Wide-and-thin for ordered, small-and-square for unordered. Two
-            // dots of differing size would be one blur at 2px; a dash against a
-            // dot stays apart.
-            const ordered = lineFacts.kind === 'ordered';
-            const w = ordered ? 2.5 : 1.5;
-            const h = ordered ? 1 : 1.5;
+            // Full row height and fully opaque. A sub-row mark at 0.75 alpha
+            // was PRESENT but unusable as a positional reference on a high-DPI
+            // display — findable when zoomed, gone at normal viewing distance,
+            // which is the only distance that matters for a panel you glance
+            // at. Operator compared four sizes rendered at true geometry and
+            // took the largest.
+            //
+            // Height is now fixed, so WIDTH carries the kind: an ordered item
+            // is twice a bullet's. Text still starts at its own true column, so
+            // in the narrowest mode a wide marker is partly overdrawn by the
+            // first word — that is what was compared, and it stays legible.
+            const w = lineFacts.kind === 'ordered' ? 4 : 2;
             ctx.fillStyle = accent;
-            ctx.globalAlpha = 0.75 * dim;
-            ctx.fillRect(glyphX, yTop + Math.max(0, (blockH - h) / 2), w, h);
+            ctx.globalAlpha = dim;
+            ctx.fillRect(glyphX, yTop, w, blockH);
             ctx.fillStyle = textColor;
             ctx.globalAlpha = 0.3 * dim;
             scanFrom = lineFacts.contentFrom;
