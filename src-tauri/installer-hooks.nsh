@@ -50,6 +50,43 @@
   WriteRegStr SHCTX "${MV_CAPKEY}\FileAssociations" ".${EXT}" "${PROGID}"
 !macroend
 
+; Let go of a legacy default this app used to claim.
+;
+; Dropping an extension from bundle.fileAssociations stops the installer
+; WRITING the claim; it does not remove one already on disk. An upgrade over an
+; install that claimed .txt therefore leaves .txt claimed forever -- measured,
+; not theorised: after the first build of this change, .json/.txt/.pdf/.html
+; still resolved to Marvelous in HKCR. The claim has to be actively released.
+;
+; Guarded three ways so it is safe to run on any machine, every time:
+;   - acts ONLY when the current default is still OUR ProgID, so it can never
+;     touch a default that belongs to someone else, and is a no-op on a clean
+;     machine and on every reinstall after the first;
+;   - restores the backup APP_ASSOCIATE saved when it took the extension;
+;   - deletes the value outright when that backup is empty or is our own
+;     ProgID. Empty is the common case and it matters: .txt and .pdf had NO
+;     legacy default here before Marvelous took them, so writing "" back would
+;     leave an empty default rather than an absent one.
+!macro MV_RELEASE EXT PROGID
+  Push $R7
+  Push $R8
+  ReadRegStr $R7 SHCTX "Software\Classes\.${EXT}" ""
+  ${If} $R7 == "${PROGID}"
+    ReadRegStr $R8 SHCTX "Software\Classes\.${EXT}" "${PROGID}_backup"
+    ${If} $R8 == ""
+    ${OrIf} $R8 == "${PROGID}"
+      DeleteRegValue SHCTX "Software\Classes\.${EXT}" ""
+    ${Else}
+      WriteRegStr SHCTX "Software\Classes\.${EXT}" "" "$R8"
+    ${EndIf}
+    ; The backup described a claim that no longer exists; leaving it behind
+    ; would let a later run misread which state this extension is in.
+    DeleteRegValue SHCTX "Software\Classes\.${EXT}" "${PROGID}_backup"
+  ${EndIf}
+  Pop $R8
+  Pop $R7
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; Runs AFTER the generated APP_ASSOCIATE block, so everything below either
   ; adds to what Tauri wrote or corrects it -- never races it.
@@ -63,8 +100,15 @@
   !insertmacro MV_OPENWITH "yml"      "Marvelous.YAML"
   !insertmacro MV_OPENWITH "toml"     "Marvelous.TOML"
 
-  ; -- Types we can open but do not claim. Tauri no longer emits these at all,
-  ; so the ProgID has to be written here before it can be offered.
+  ; -- Types we can open but do not claim. Two halves: give back any legacy
+  ; default a previous version of this installer took, then register the ProgID
+  ; and offer it in Open-with. Tauri no longer emits either half for these.
+  !insertmacro MV_RELEASE "json" "Marvelous.JSON"
+  !insertmacro MV_RELEASE "txt"  "Marvelous.Text"
+  !insertmacro MV_RELEASE "pdf"  "Marvelous.PDF"
+  !insertmacro MV_RELEASE "html" "Marvelous.HTML"
+  !insertmacro MV_RELEASE "htm"  "Marvelous.HTML"
+
   !insertmacro MV_PROGID "Marvelous.JSON" "JSON Document"
   !insertmacro MV_OPENWITH "json" "Marvelous.JSON"
   !insertmacro MV_PROGID "Marvelous.Text" "Text Document"

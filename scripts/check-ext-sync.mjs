@@ -40,4 +40,15 @@ for (const e of openWithExts) if (!fileExts.has(e) && e !== 'markdown') fail(`MV
 // hook was written to fix for .md.
 for (const e of assocExts) if (!openWithExts.includes(e)) fail(`claimed ext '${e}' has no MV_OPENWITH entry in installer-hooks.nsh`);
 
+// Dropping an ext from fileAssociations stops the installer WRITING the legacy
+// default; it does not remove one an earlier version already wrote. So every
+// ext we offer but no longer claim needs an MV_RELEASE to give it back —
+// measured: without it, .json/.txt/.pdf/.html stayed claimed across an upgrade.
+const releasedExts = [...hook.matchAll(/^\s*!insertmacro MV_RELEASE\s+"([a-z0-9]+)"/gm)].map((m) => m[1]);
+for (const e of openWithExts) {
+  if (assocExts.includes(e)) continue;
+  if (!releasedExts.includes(e)) fail(`ext '${e}' is offered but not claimed, and has no MV_RELEASE to give back a legacy default`);
+}
+for (const e of releasedExts) if (assocExts.includes(e)) fail(`ext '${e}' is both claimed and released — the hook would undo the installer`);
+
 if (process.exitCode !== 1) console.log(`check-ext-sync: OK (${fileExts.size} tree exts, ${codeExts.length} code exts, ${assocExts.length} claimed, ${openWithExts.length} open-with)`);
