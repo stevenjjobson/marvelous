@@ -38,12 +38,16 @@
     "fileAssociations": [
       { "ext": ["md", "markdown"], "name": "Marvelous.Markdown", "description": "Markdown Document", "mimeType": "text/markdown", "role": "Editor" },
       { "ext": ["yaml", "yml"], "name": "Marvelous.YAML", "description": "YAML Document", "role": "Editor" },
-      { "ext": ["json"], "name": "Marvelous.JSON", "description": "JSON Document", "role": "Editor" },
-      { "ext": ["toml"], "name": "Marvelous.TOML", "description": "TOML Document", "role": "Editor" },
-      { "ext": ["txt"], "name": "Marvelous.Text", "description": "Text Document", "role": "Editor" },
-      { "ext": ["pdf"], "name": "Marvelous.PDF", "description": "PDF Document", "mimeType": "application/pdf", "role": "Viewer" },
-      { "ext": ["html", "htm"], "name": "Marvelous.HTML", "description": "HTML Document", "mimeType": "text/html", "role": "Viewer" }
+      { "ext": ["toml"], "name": "Marvelous.TOML", "description": "TOML Document", "role": "Editor" }
     ],
+    "resources": {
+      "icons/markdown-document.ico": "markdown-document.ico"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer-hooks.nsh"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

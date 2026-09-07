@@ -1,10 +1,14 @@
-// Drift check for the three hand-synced extension lists (different axes,
+// Drift check for the four hand-synced extension lists (different axes,
 // so no shared source — but their subset invariants must hold):
 //   FILE_EXTS (Rust)        = what the trees show
 //   CODE_EXTS (editorStore) = what parses as code
-//   fileAssociations        = what the installer registers
+//   fileAssociations        = what the installer CLAIMS as a default
+//   MV_OPENWITH (nsh hook)  = what it offers in Open-with without claiming
+// The last two are deliberately different sets — see installer-hooks.nsh for
+// why a contested extension gets the second and never the first.
 // Invariants: CODE_EXTS ⊆ FILE_EXTS; viewer exts ∈ FILE_EXTS;
-//             every fileAssociation ext ∈ FILE_EXTS.
+//             every fileAssociation ext ∈ FILE_EXTS;
+//             every open-with ext ∈ FILE_EXTS; claimed ⊆ open-with.
 // Run: npm run check:exts
 import { readFileSync } from 'node:fs';
 
@@ -28,4 +32,12 @@ for (const e of codeExts) if (!fileExts.has(e)) fail(`CODE_EXTS '${e}' missing f
 for (const e of ['pdf', 'html', 'htm']) if (!fileExts.has(e)) fail(`viewer ext '${e}' missing from FILE_EXTS`);
 for (const e of assocExts) if (!fileExts.has(e) && e !== 'markdown') fail(`fileAssociation ext '${e}' missing from FILE_EXTS`);
 
-if (process.exitCode !== 1) console.log(`check-ext-sync: OK (${fileExts.size} tree exts, ${codeExts.length} code exts, ${assocExts.length} association exts)`);
+const hook = read('src-tauri/installer-hooks.nsh');
+const openWithExts = [...hook.matchAll(/^\s*!insertmacro MV_OPENWITH\s+"([a-z0-9]+)"/gm)].map((m) => m[1]);
+for (const e of openWithExts) if (!fileExts.has(e) && e !== 'markdown') fail(`MV_OPENWITH ext '${e}' missing from FILE_EXTS`);
+// A type we claim as the default but never offer in Open-with would be
+// unreachable the moment anything else won the default — the exact state the
+// hook was written to fix for .md.
+for (const e of assocExts) if (!openWithExts.includes(e)) fail(`claimed ext '${e}' has no MV_OPENWITH entry in installer-hooks.nsh`);
+
+if (process.exitCode !== 1) console.log(`check-ext-sync: OK (${fileExts.size} tree exts, ${codeExts.length} code exts, ${assocExts.length} claimed, ${openWithExts.length} open-with)`);
