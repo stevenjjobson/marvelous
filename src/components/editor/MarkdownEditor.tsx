@@ -2264,6 +2264,17 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
           new SearchQuery({ search: pendingReveal.query, caseSensitive: false, literal: true }),
         ),
       });
+      // TEMPORARY DIAGNOSTIC — remove with the [tickdiag] logs in minimap.ts.
+      // Says whether the seed actually landed, which is the fork the tick
+      // report turns on: a query here and no ticks there is a rendering
+      // problem; no query here and the ticks were never the bug.
+      console.log('[tickdiag] seed', {
+        wanted: pendingReveal.query,
+        landed: getSearchQuery(view.state).search,
+        valid: getSearchQuery(view.state).valid,
+        panelOpen: searchPanelOpen(view.state),
+        line: pendingReveal.line,
+      });
       // openSearchPanel focuses and selects its own field — right when you
       // pressed Ctrl+F, wrong when you arrived by opening a result, where the
       // document is what you came to read. F3 still steps through matches from
