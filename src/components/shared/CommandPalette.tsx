@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { FileText, Folder, GitBranch, Library, Search, X } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { useWorkspaceStore, temporaryWorkspaces } from '../../stores/workspaceStore';
+import { viewerKindForPath } from '../../stores/editorStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { useFuzzySearch } from '../../hooks/useFuzzySearch';
 import { flattenTree } from '../../lib/file-index';
@@ -119,6 +120,15 @@ function rowPath(row: Row | undefined): string | null {
   return null;
 }
 
+/** The file a row names, when copying its whole contents would mean anything.
+ *  A PDF is in the tree because it RENDERS — read_file would reject it, and a
+ *  hint offering something that cannot work is worse than no hint. */
+function rowFilePath(row: Row | undefined): string | null {
+  if (!row) return null;
+  if (row.kind !== 'file' && row.kind !== 'hit') return null;
+  return viewerKindForPath(row.path) === 'pdf' ? null : row.path;
+}
+
 /** One look-in row's right-hand summary, in the bar's own vocabulary. */
 function lookSummary(status: GitStatus | null | undefined, vault: boolean, temporary: boolean): string {
   const parts: string[] = [];
@@ -154,7 +164,7 @@ function Palette() {
   const [error, setError] = useState<string | null>(null);
   // Copying is silent by nature — the confirmation is the only evidence it
   // happened at all.
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, setFlash] = useState<{ text: string; ok: boolean } | null>(null);
   const flashTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -165,12 +175,22 @@ function Palette() {
 
   const close = () => useAppStore.getState().setPaletteOpen(false);
 
-  const say = (message: string) => {
-    setFlash(message);
+  const say = (text: string, ok = true) => {
+    setFlash({ text, ok });
     if (flashTimer.current) window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlash(null), 1500);
   };
   useEffect(() => () => { if (flashTimer.current) window.clearTimeout(flashTimer.current); }, []);
+
+  // Whatever was in the box when the palette closed is what you last searched
+  // for. Recording only the content SCAN was too narrow: finding a file by
+  // name is a search too, and is much the commoner one — so the status bar sat
+  // there showing nothing after the case that happens most.
+  const queryRef = useRef(query);
+  useEffect(() => { queryRef.current = query; }, [query]);
+  useEffect(() => () => {
+    if (queryRef.current.trim()) useAppStore.getState().setLastSearch(queryRef.current);
+  }, []);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -384,23 +404,42 @@ function Palette() {
     // Tauri's `devtools` feature, and Ctrl+Shift+C is Chromium's
     // inspect-element accelerator — a browser-shell binding that
     // preventDefault cannot reach from inside the page.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
-      // Native copy wins when text is selected in the query field: you meant
-      // the characters you highlighted, not the row underneath them.
-      const el = inputRef.current;
-      if (el && el.selectionStart !== el.selectionEnd) return;
-      const text = rowText(rows[sel]);
-      if (!text) return;
-      e.preventDefault();
-      void navigator.clipboard.writeText(text).then(() => say('Copied'));
-      return;
-    }
-    if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
-      const path = rowPath(rows[sel]);
-      if (!path) return;
-      e.preventDefault();
-      void navigator.clipboard.writeText(path).then(() => say('Copied path'));
-      return;
+    //
+    // Keyed on e.code, not e.key: a chord's `key` is what the LAYOUT produces
+    // under those modifiers, which is not reliably "c" once Alt and Shift are
+    // held. `code` is the physical key, which is what a shortcut means.
+    if (e.code === 'KeyC' && !e.metaKey) {
+      // Contents — the whole file, read on demand.
+      if (e.altKey && e.shiftKey && !e.ctrlKey) {
+        const path = rowFilePath(rows[sel]);
+        if (!path) return;
+        e.preventDefault();
+        void invoke<string>('read_file', { path })
+          .then((text) => navigator.clipboard.writeText(text))
+          .then(() => say('Copied contents'))
+          .catch(() => say('Could not read that file', false));
+        return;
+      }
+      // Where it lives.
+      if (e.altKey && !e.ctrlKey && !e.shiftKey) {
+        const path = rowPath(rows[sel]);
+        if (!path) return;
+        e.preventDefault();
+        void navigator.clipboard.writeText(path).then(() => say('Copied path'));
+        return;
+      }
+      // What it is.
+      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+        // Native copy wins when text is selected in the query field: you meant
+        // the characters you highlighted, not the row underneath them.
+        const el = inputRef.current;
+        if (el && el.selectionStart !== el.selectionEnd) return;
+        const text = rowText(rows[sel]);
+        if (!text) return;
+        e.preventDefault();
+        void navigator.clipboard.writeText(text).then(() => say('Copied'));
+        return;
+      }
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -414,6 +453,7 @@ function Palette() {
     }
   };
 
+  const current = sel >= 0 ? rows[sel] : undefined;
   const fileCount = `${entries.length.toLocaleString()} ${entries.length === 1 ? 'file' : 'files'}`;
   const hereIsVault = !!Object.entries(pinVaults).find(([p, v]) => v && samePath(p, workspace?.path ?? ''));
 
@@ -605,15 +645,25 @@ function Palette() {
             {sel >= 0 && (
               <span>↵ {rows[sel]?.kind === 'action' ? 'Search' : rows[sel]?.kind === 'look' ? 'Look in' : 'Open'}</span>
             )}
-            {/* Both hidden unless they would do something — the action row has
-                neither a name nor a path, so it offers neither. */}
-            {rowText(rows[sel]) && <span>Ctrl+C Copy</span>}
-            {rowPath(rows[sel]) && <span>Alt+C Copy path</span>}
+            {/* Grouped under one "Copy:" rather than three items each
+                repeating the word. Each leg appears only if it would do
+                something — the action row has none of them, a folder has no
+                contents, and a PDF cannot be read as text. */}
+            {(rowText(current) || rowPath(current)) && (
+              <span>
+                Copy:
+                {rowText(current) && <> Ctrl+C {current?.kind === 'hit' ? 'line' : 'name'}</>}
+                {rowPath(current) && <> · Alt+C path</>}
+                {rowFilePath(current) && <> · Alt+Shift+C contents</>}
+              </span>
+            )}
             <span>Esc Close</span>
           </span>
           <span className="truncate text-right">
             {flash ? (
-              <span className="text-[var(--color-success)]">{flash}</span>
+              <span className={flash.ok ? 'text-[var(--color-success)]' : 'text-[var(--color-error)]'}>
+                {flash.text}
+              </span>
             ) : error ? (
               <span className="text-[var(--color-error)]">{error}</span>
             ) : content ? (

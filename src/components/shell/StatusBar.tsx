@@ -60,6 +60,7 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[
       { keys: ['Ctrl', '1-9'], label: 'Switch to another workspace (before you type)' },
       { keys: ['Ctrl', 'C'], label: 'Copy the highlighted result — its name, or the matching line' },
       { keys: ['Alt', 'C'], label: 'Copy the highlighted result’s full path' },
+      { keys: ['Alt', 'Shift', 'C'], label: 'Copy the highlighted file’s whole contents' },
       { keys: ['Ctrl', 'F'], label: 'Find in document (opens the editor from preview)' },
       { keys: ['Enter'], label: 'Next match (in the search field)' },
       { keys: ['Shift', 'Enter'], label: 'Previous match' },
@@ -266,21 +267,26 @@ export function StatusBar() {
           className="h-full px-1.5 flex items-center gap-1 shrink-0 min-w-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
         >
           <Search size={11} className="shrink-0" />
-          {/* The key, not the word. "Search" named a thing you already knew
-              you wanted; the shortcut is the part you cannot guess, and this
-              is the only place it is on screen without opening a popover. */}
-          <kbd className="shrink-0 px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]">
-            ⌃K
-          </kbd>
-          {/* Bounded in CSS, not by trimming the string. A character cap is a
-              guess about glyph widths; max-w plus truncate is a promise, and
-              this row has no overflow guard of its own — an unbounded label
-              would eat the file info to its left and then push the theme
-              picker off the edge. The full term stays in the tooltip. */}
-          {lastSearchLabel && (
+          {/* One slot, two tenants. The key by DEFAULT — "Search" named a
+              thing you already knew you wanted, while the shortcut is the part
+              you cannot guess, and this is the only place it shows without
+              opening a popover. Once there is a last search the term takes the
+              slot instead: it is the more specific thing to say, and the key
+              stays in the tooltip.
+
+              Bounded in CSS rather than by trimming the string. A character
+              cap is a guess about glyph widths; max-w plus truncate is a
+              promise — and this row has no overflow guard of its own, so an
+              unbounded label would eat the file info to its left and then
+              push the theme picker off the edge. */}
+          {lastSearchLabel ? (
             <span className="max-w-[120px] truncate italic text-[var(--color-text-muted)]">
               {lastSearchLabel}
             </span>
+          ) : (
+            <kbd className="shrink-0 px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]">
+              ⌃K
+            </kbd>
           )}
         </button>
       )}
