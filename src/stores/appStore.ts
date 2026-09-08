@@ -31,6 +31,16 @@ interface AppState {
    *  it — an app that reopened holding a search box is not resuming anything,
    *  it is interrupting. */
   paletteOpen: boolean;
+  /** The last term a content scan was actually run for — the deliberate act,
+   *  not every keystroke on the way to it. Shown on the status bar's search
+   *  button so the thing you were looking for is still on screen after the
+   *  palette closes. Session-only, like paletteOpen: a term resurrected from
+   *  yesterday describes nothing you are currently doing. */
+  lastSearch: string | null;
+  /** A query to open the palette already holding, selected so typing replaces
+   *  it. Set by the status bar's last-search button and consumed once, so
+   *  Ctrl+K still opens on a clean landing state. */
+  paletteSeed: string | null;
   /** Diagram opened in the full-window expand overlay, or null. Carries the
    *  RESOLVED light/dark bucket rather than the app theme so the overlay keys
    *  the same render-cache entry the inline diagram is showing — a widget's SVG
@@ -50,6 +60,8 @@ interface AppState {
   setMinimapMode: (v: number) => void;
   setCloseGuardOpen: (open: boolean) => void;
   setPaletteOpen: (open: boolean) => void;
+  setLastSearch: (query: string | null) => void;
+  setPaletteSeed: (seed: string | null) => void;
   setExpandedDiagram: (d: { code: string; mermaidTheme: 'default' | 'dark' } | null) => void;
 }
 
@@ -118,6 +130,8 @@ export const useAppStore = create<AppState>((set) => ({
   })(),
   closeGuardOpen: false,
   paletteOpen: false,
+  lastSearch: null,
+  paletteSeed: null,
   expandedDiagram: null,
 
   setTheme: (theme) => {
@@ -165,6 +179,8 @@ export const useAppStore = create<AppState>((set) => ({
   },
   setCloseGuardOpen: (open) => set({ closeGuardOpen: open }),
   setPaletteOpen: (open) => set({ paletteOpen: open }),
+  setLastSearch: (query) => set({ lastSearch: query }),
+  setPaletteSeed: (seed) => set({ paletteSeed: seed }),
   setExpandedDiagram: (d) => set({ expandedDiagram: d }),
 }));
 

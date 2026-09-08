@@ -12,5 +12,17 @@ export function togglePalette(): void {
   // open one from inside itself.
   if (!useWorkspaceStore.getState().workspace) return;
   const app = useAppStore.getState();
+  // The keyboard always opens on the landing state. Resuming a search is a
+  // deliberate click on the term itself, not something Ctrl+K does to you.
+  app.setPaletteSeed(null);
   app.setPaletteOpen(!app.paletteOpen);
+}
+
+/** Open the palette already holding `seed`, selected so typing replaces it —
+ *  the status bar's last-search button. */
+export function openPaletteWith(seed: string): void {
+  if (!useWorkspaceStore.getState().workspace) return;
+  const app = useAppStore.getState();
+  app.setPaletteSeed(seed);
+  app.setPaletteOpen(true);
 }

@@ -142,7 +142,9 @@ function Palette() {
   const pinStatuses = useWorkspaceStore((s) => s.pinStatuses);
   const pinVaults = useWorkspaceStore((s) => s.pinVaults);
   const { openFileInEditor } = useFileOperations();
-  const [query, setQuery] = useState('');
+  // Seeded when opened from the status bar's last-search button; empty for
+  // every other door. Read once at mount and cleared in the focus effect.
+  const [query, setQuery] = useState(() => useAppStore.getState().paletteSeed ?? '');
   // -1 means nothing chosen yet, which is the landing state's whole point:
   // Ctrl+K then ↵ as muscle memory must not activate row 1 and silently
   // switch workspace.
@@ -172,6 +174,10 @@ function Palette() {
 
   useEffect(() => {
     inputRef.current?.focus();
+    // Selected, not appended to: a resumed term is a starting point you can
+    // type straight over. Harmless on the empty case.
+    inputRef.current?.select();
+    useAppStore.getState().setPaletteSeed(null);
     // Nothing re-walks the tree when another tool writes to the folder — the
     // watcher covers open tabs only (roadmap item 5). Refreshing on open is
     // the cheapest honest answer: the corpus we already have renders
@@ -301,6 +307,10 @@ function Palette() {
     const id = ++requestRef.current;
     setSearching(true);
     setError(null);
+    // Recorded on the ACT, not on the outcome — a search that found nothing is
+    // still the thing you were looking for, and is exactly what you would want
+    // to resume and widen.
+    useAppStore.getState().setLastSearch(query);
     try {
       // Not trimmed: a query of "  the  " is a legitimate thing to look for,
       // and only the decision to OFFER the scan keys on there being non-blank

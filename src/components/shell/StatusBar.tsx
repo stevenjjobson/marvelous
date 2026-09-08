@@ -4,7 +4,7 @@ import { useAppStore } from '../../stores/appStore';
 import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
 import { zoomStep, zoomReset } from '../../lib/zoom';
-import { togglePalette } from '../../lib/palette';
+import { togglePalette, openPaletteWith } from '../../lib/palette';
 
 /** Human label for the status bar: language-data name for code files
  *  (e.g. "Rust", "Python"), the editor language otherwise. */
@@ -151,6 +151,10 @@ export function StatusBar() {
   const setSavePanelOpen = useEditorStore((s) => s.setSavePanelOpen);
   const cursor = useEditorStore((s) => s.cursor);
   const editorMode = useEditorStore((s) => s.editorMode);
+  const lastSearch = useAppStore((s) => s.lastSearch);
+  // A query of nothing but spaces is a legitimate search but not a legible
+  // label, so the chip keys on what would actually render.
+  const lastSearchLabel = lastSearch?.trim() || null;
 
   const active = tabs.find((t) => t.path === activeTabPath) ?? null;
   // Newline count without allocating a per-line array (runs per keystroke).
@@ -253,17 +257,31 @@ export function StatusBar() {
           reachable on a machine or layout where the key does not land. */}
       {workspace && (
         <button
-          onClick={togglePalette}
-          title="Find a file by name, or search inside every file — Ctrl+K"
-          className="h-full px-1.5 flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+          onClick={() => (lastSearchLabel ? openPaletteWith(lastSearch!) : togglePalette())}
+          title={
+            lastSearchLabel
+              ? `Search again for “${lastSearch}” — or Ctrl+K to start fresh`
+              : 'Find a file by name, or search inside every file — Ctrl+K'
+          }
+          className="h-full px-1.5 flex items-center gap-1 shrink-0 min-w-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
         >
-          <Search size={11} />
+          <Search size={11} className="shrink-0" />
           {/* The key, not the word. "Search" named a thing you already knew
               you wanted; the shortcut is the part you cannot guess, and this
               is the only place it is on screen without opening a popover. */}
-          <kbd className="px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]">
+          <kbd className="shrink-0 px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]">
             ⌃K
           </kbd>
+          {/* Bounded in CSS, not by trimming the string. A character cap is a
+              guess about glyph widths; max-w plus truncate is a promise, and
+              this row has no overflow guard of its own — an unbounded label
+              would eat the file info to its left and then push the theme
+              picker off the edge. The full term stays in the tooltip. */}
+          {lastSearchLabel && (
+            <span className="max-w-[120px] truncate italic text-[var(--color-text-muted)]">
+              {lastSearchLabel}
+            </span>
+          )}
         </button>
       )}
       <GitBadge />
