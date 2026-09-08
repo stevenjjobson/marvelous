@@ -120,6 +120,28 @@ function rowPath(row: Row | undefined): string | null {
   return null;
 }
 
+/** A key cap, matching the shortcut popover's kbd styling so keys look like
+ *  the same thing in both places they appear. */
+function Key({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="shrink-0 px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]">
+      {children}
+    </kbd>
+  );
+}
+
+/** One footer hint: the key, then what it does. Tight inside the pair and
+ *  loose between them, so the grouping is carried by spacing rather than by
+ *  punctuation the eye has to decode. */
+function Hint({ keys, children }: { keys: string; children: React.ReactNode }) {
+  return (
+    <span className="flex items-center gap-1 shrink-0">
+      <Key>{keys}</Key>
+      <span>{children}</span>
+    </span>
+  );
+}
+
 /** The file a row names, when copying its whole contents would mean anything.
  *  A PDF is in the tree because it RENDERS — read_file would reject it, and a
  *  hint offering something that cannot work is worse than no hint. */
@@ -636,28 +658,38 @@ function Palette() {
         <div className="flex items-center justify-between gap-3 px-4 py-2 text-[10px] text-[var(--color-text-muted)] bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)]">
           <span className="flex items-center gap-3 shrink-0">
             {!searchable && rows.length > 0 && (
-              <span>Ctrl+1{rows.length > 1 ? `–${Math.min(rows.length, MAX_NUMBERED)}` : ''} Look in</span>
+              <Hint keys={`Ctrl+1${rows.length > 1 ? `–${Math.min(rows.length, MAX_NUMBERED)}` : ''}`}>
+                Look in
+              </Hint>
             )}
-            <span>↑↓ Navigate</span>
+            {/* No ↑↓ or Esc hint. Both are universal in a palette, and key
+                caps cost real width — spending it on the two things nobody
+                needs told squeezed the scan stats on the right into nothing.
+                What is left is what you could not guess. Both still appear in
+                the shortcuts popover. */}
             {/* Omitted entirely when nothing is selected: on the landing state
                 Enter really does nothing, and a hint that promises otherwise
                 is worse than no hint. */}
             {sel >= 0 && (
-              <span>↵ {rows[sel]?.kind === 'action' ? 'Search' : rows[sel]?.kind === 'look' ? 'Look in' : 'Open'}</span>
+              <Hint keys="↵">
+                {current?.kind === 'action' ? 'Search' : current?.kind === 'look' ? 'Look in' : 'Open'}
+              </Hint>
             )}
-            {/* Grouped under one "Copy:" rather than three items each
-                repeating the word. Each leg appears only if it would do
-                something — the action row has none of them, a folder has no
-                contents, and a PDF cannot be read as text. */}
+            {/* One "Copy" lead-in over three legs rather than the word three
+                times, and a divider before it so the group reads as one thing.
+                Each leg appears only if it would do something — the action row
+                has none of them, a folder has no contents, and a PDF cannot be
+                read as text. */}
             {(rowText(current) || rowPath(current)) && (
-              <span>
-                Copy:
-                {rowText(current) && <> Ctrl+C {current?.kind === 'hit' ? 'line' : 'name'}</>}
-                {rowPath(current) && <> · Alt+C path</>}
-                {rowFilePath(current) && <> · Alt+Shift+C contents</>}
+              <span className="flex items-center gap-2.5 shrink-0 pl-3 border-l border-[var(--color-border)]">
+                <span className="text-[var(--color-text-muted)]">Copy</span>
+                {rowText(current) && (
+                  <Hint keys="Ctrl+C">{current?.kind === 'hit' ? 'line' : 'name'}</Hint>
+                )}
+                {rowPath(current) && <Hint keys="Alt+C">path</Hint>}
+                {rowFilePath(current) && <Hint keys="⇧Alt+C">contents</Hint>}
               </span>
             )}
-            <span>Esc Close</span>
           </span>
           <span className="truncate text-right">
             {flash ? (
