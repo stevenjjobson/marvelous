@@ -56,6 +56,11 @@ const NAME_KEYS = [
 // are better off typing another character than scrolling.
 const MAX_NAME_RESULTS = 50;
 
+// Once a scan has run, the names step aside. You asked a content question and
+// its answer must not open below fifty filenames — the same fold that hid the
+// action row, one step later.
+const MAX_NAMES_WITH_CONTENT = 5;
+
 // Ctrl+1..9 only. Ten would need two keystrokes for the last one, which is
 // slower than pressing ↓ once.
 const MAX_NUMBERED = 9;
@@ -82,7 +87,7 @@ type Row =
   | { kind: 'file'; key: string; path: string; name: string; dir: string }
   | { kind: 'action'; key: string }
   | { kind: 'head'; key: string; path: string; title: string; story: string }
-  | { kind: 'more'; key: string; hidden: number }
+  | { kind: 'more'; key: string; label: string; indent?: boolean }
   | { kind: 'hit'; key: string; path: string; line: number; col: number; len: number; text: string };
 
 /**
@@ -338,7 +343,10 @@ function Palette() {
     // FILE row, so Enter opens a file exactly as before, and the expensive half
     // is still a row you choose rather than one that runs itself.
     const out: Row[] = [{ kind: 'action', key: 'action' }];
-    for (const n of names) out.push({ kind: 'file', key: `f:${n.path}`, ...n });
+
+    // Content results come SECOND — directly under the row that produced them.
+    // Before a scan there are none and the names take the space; after one, the
+    // answer to the question you actually asked leads.
     for (const f of content?.files ?? []) {
       out.push({ kind: 'head', key: `h:${f.path}`, path: f.path, title: f.title, story: matchStory(f) });
       for (const m of f.matches) {
@@ -347,7 +355,31 @@ function Palette() {
       // The rows stop at the cap; saying so is the difference between a list
       // that is trimmed and a list that quietly claims to be complete.
       const hidden = f.lines - f.matches.length;
-      if (hidden > 0) out.push({ kind: 'more', key: `x:${f.path}`, hidden });
+      if (hidden > 0) {
+        out.push({
+          kind: 'more',
+          key: `x:${f.path}`,
+          // Indented to sit under the hit text it is counting, past the
+          // line-number column. The names tail below counts a whole GROUP and
+          // is not indented, so the two read as different scopes.
+          label: `+ ${hidden.toLocaleString()} more ${hidden === 1 ? 'line' : 'lines'} in this file`,
+          indent: true,
+        });
+      }
+    }
+
+    // Names last once content is showing, and capped — they are context at
+    // that point, not the answer. The count of what is hidden is stated for
+    // the same reason a trimmed file list states it.
+    const shownNames = content ? names.slice(0, MAX_NAMES_WITH_CONTENT) : names;
+    for (const n of shownNames) out.push({ kind: 'file', key: `f:${n.path}`, ...n });
+    const hiddenNames = names.length - shownNames.length;
+    if (hiddenNames > 0) {
+      out.push({
+        kind: 'more',
+        key: 'x:names',
+        label: `+ ${hiddenNames} more ${hiddenNames === 1 ? 'filename match' : 'filename matches'}`,
+      });
     }
     return out;
   }, [names, searchable, content, looks]);
@@ -686,9 +718,9 @@ function Palette() {
               return (
                 <div
                   key={row.key}
-                  className="px-4 py-0.5 pl-[68px] text-[10px] italic text-[var(--color-text-muted)]"
+                  className={`px-4 py-0.5 text-[10px] italic text-[var(--color-text-muted)] ${row.indent ? 'pl-[68px]' : ''}`}
                 >
-                  + {row.hidden.toLocaleString()} more {row.hidden === 1 ? 'line' : 'lines'} in this file
+                  {row.label}
                 </div>
               );
             }
