@@ -331,8 +331,14 @@ function Palette() {
         index: l.index,
       }));
     }
-    const out: Row[] = names.map((n) => ({ kind: 'file', key: `f:${n.path}`, ...n }));
-    out.push({ kind: 'action', key: 'action' });
+    // The action row leads. It used to sit BELOW the name matches, which made
+    // it row 51 on a query matching fifty filenames — past the fold, in a list
+    // you would have to scroll to discover that searching contents was even
+    // offered. Leading it costs nothing: selection still defaults to the first
+    // FILE row, so Enter opens a file exactly as before, and the expensive half
+    // is still a row you choose rather than one that runs itself.
+    const out: Row[] = [{ kind: 'action', key: 'action' }];
+    for (const n of names) out.push({ kind: 'file', key: `f:${n.path}`, ...n });
     for (const f of content?.files ?? []) {
       out.push({ kind: 'head', key: `h:${f.path}`, path: f.path, title: f.title, story: matchStory(f) });
       for (const m of f.matches) {
@@ -364,7 +370,11 @@ function Palette() {
     requestRef.current += 1;
     // Typing selects the first match, as it always has. Clearing back to
     // empty returns to the landing state's deliberate no-selection.
-    setSelected(query.trim().length > 0 ? 0 : -1);
+    // 1, not 0: the action row is index 0 now, and Enter must still open the
+    // top file rather than launch a scan. With no name matches, rows[1] does
+    // not exist and the clamp falls back to the action row — which is then the
+    // only thing worth doing.
+    setSelected(query.trim().length > 0 ? 1 : -1);
     setContent(null);
     setSearching(false);
     setError(null);
@@ -550,6 +560,13 @@ function Palette() {
         return;
       }
     }
+    // Ctrl+Enter runs the content scan without arrowing to its row at all —
+    // the keyboard equivalent of the row leading the list.
+    if (e.ctrlKey && e.key === 'Enter') {
+      e.preventDefault();
+      void runContentSearch();
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       step(1);
@@ -707,7 +724,7 @@ function Palette() {
 
             if (row.kind === 'action') {
               return (
-                <button key={row.key} data-row={i} onClick={() => activate(row)} className={`${base} py-2 border-t border-[var(--color-border)]`}>
+                <button key={row.key} data-row={i} onClick={() => activate(row)} className={`${base} py-2 border-b border-[var(--color-border)]`}>
                   <Search size={13} className="shrink-0 text-[var(--color-accent)]" />
                   <span className="text-[12px] text-[var(--color-text-secondary)] truncate">
                     {searching ? (
@@ -786,6 +803,7 @@ function Palette() {
                 Each leg appears only if it would do something — the action row
                 has none of them, a folder has no contents, and a PDF cannot be
                 read as text. */}
+            {searchable && !content && <Hint keys="Ctrl+↵">Search contents</Hint>}
             {(rowText(current) || rowPath(current)) && (
               <span className="flex items-center gap-2.5 shrink-0 pl-3 border-l border-[var(--color-border)]">
                 <span className="text-[var(--color-text-muted)]">Copy</span>
