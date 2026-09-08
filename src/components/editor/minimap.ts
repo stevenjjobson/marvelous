@@ -339,16 +339,6 @@ const MODE_ROW_PX: Record<MinimapMode, number> = {
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
 const SEARCH_LANE_W = 4; // right-edge tick lane (diff owns the left strip)
-
-// TEMPORARY DIAGNOSTIC — remove with the [tickdiag] logs below once the tick
-// lane is confirmed working. Deduped so a repaint per keystroke cannot spam.
-let lastTickDiag = '';
-function tickDiag(payload: Record<string, unknown>) {
-  const line = JSON.stringify(payload);
-  if (line === lastTickDiag) return;
-  lastTickDiag = line;
-  console.log('[tickdiag]', payload);
-}
 const MAX_SEARCH_MATCHES = 2000; // ticks saturate visually long before this
 
 export interface MinimapSpec {
@@ -876,10 +866,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         const lay = this.layout();
         const rowPx = lay.rowPx;
         const doc = view.state.doc;
-        if (doc.lines > MAX_LINES) {
-          tickDiag({ where: 'renderBand', bailed: 'doc.lines > MAX_LINES', lines: doc.lines, MAX_LINES });
-          return;
-        }
+        if (doc.lines > MAX_LINES) return;
 
         // Resolved once per bar repaint (infrequent), never per scroll frame.
         const style = getComputedStyle(view.dom);
@@ -1049,28 +1036,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
               }
             }
           }
-        } catch (err) {
+        } catch {
           searchTicks = []; // fail-soft — a bad query must never break the minimap
-          tickDiag({ where: 'ticks', threw: String(err) });
-        }
-        {
-          const q = (() => { try { return getSearchQuery(view.state); } catch { return null; } })();
-          tickDiag({
-            where: 'ticks',
-            panelOpen: searchPanelShowing,
-            query: q?.search ?? null,
-            valid: q?.valid ?? null,
-            selEmpty: view.state.selection.main.empty,
-            ticks: searchTicks.length,
-            firstTick: searchTicks[0] ?? null,
-            lastTick: searchTicks[searchTicks.length - 1] ?? null,
-            bandH: H,
-            origin,
-            laneX: W - SEARCH_LANE_W,
-            panelW: W,
-            searchColor,
-            docLines: doc.lines,
-          });
         }
         ctx.globalAlpha = 1;
 

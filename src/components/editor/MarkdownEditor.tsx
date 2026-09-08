@@ -2311,19 +2311,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
         // pressed Ctrl+F, wrong when you arrived by opening a result, where
         // the document is what you came to read. F3 still steps matches.
         view.focus();
-        // TEMPORARY DIAGNOSTIC — remove with the [tickdiag] logs in minimap.ts.
-        console.log('[tickdiag] seed', {
-          wanted: term,
-          landed: getSearchQuery(view.state).search,
-          valid: getSearchQuery(view.state).valid,
-          panelOpen: searchPanelOpen(view.state),
-          line: pendingReveal.line,
-        });
       });
-      // openSearchPanel focuses and selects its own field — right when you
-      // pressed Ctrl+F, wrong when you arrived by opening a result, where the
-      // document is what you came to read. F3 still steps through matches from
-      // here. Next frame, because the panel focuses itself as it mounts.
     } else {
       view.focus();
     }
