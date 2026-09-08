@@ -36,6 +36,11 @@ void (async () => {
         cfg.pinned_workspaces.filter((p): p is string => typeof p === 'string'),
       );
     }
+    if (Array.isArray(cfg.recent_workspaces)) {
+      useWorkspaceStore.getState().setRecentWorkspaces(
+        cfg.recent_workspaces.filter((p): p is string => typeof p === 'string'),
+      );
+    }
     // Before openWorkspace: the save panel must never see an empty map for
     // an already-chosen repo (it would fall back to the default tab).
     {

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { persistConfigPatch } from '../lib/config';
-import { isInside, normalizePath } from '../lib/path';
+import { isInside, normalizePath, samePath } from '../lib/path';
 import type { DirEntry, FileNode, GitStatus, MarkdownFileEntry, RecordingMode, WorkspaceInfo } from '../lib/types';
 
 export type SidebarMode = 'workspace' | 'explorer';
@@ -41,6 +41,23 @@ interface WorkspaceState {
    * config.pinned_workspaces.
    */
   pinnedWorkspaces: string[];
+  /**
+   * Folders open in the bar but not pinned — the taskbar's "running, not
+   * pinned" row. Session-only by design: never persisted, so they are gone
+   * on the next launch. Every path that makes a folder active adds one
+   * (openWorkspace does it, so boot restore, OS file associations, the
+   * Explorer tree and the Ctrl+K palette all agree), which is what makes
+   * "the folder you are in always has a chip" true rather than aspirational.
+   */
+  tempWorkspaces: string[];
+  /**
+   * Recently opened folders, newest FIRST (pins append oldest-first; this is
+   * an MRU and reads top-down). Capped at RECENT_CAP and persisted as
+   * config.recent_workspaces. Written only by openWorkspaceAndRemember — a
+   * boot restore goes through plain openWorkspace, so resuming where you left
+   * off must not reorder your history.
+   */
+  recentWorkspaces: string[];
   /** Per-pin git state (repo monitors), keyed by pin path. Missing key =
    *  not probed yet; null = not a git repo. Event-driven refresh only —
    *  no polling timers (behaviour.md rule). */
@@ -81,17 +98,44 @@ interface WorkspaceState {
   setPinnedWorkspaces: (paths: string[]) => void;
   addPinnedWorkspace: (path: string) => void;
   removePinnedWorkspace: (path: string) => void;
+  /** Drop a temporary chip. Never offered for the ACTIVE folder — you cannot
+   *  close the place you are standing, and openWorkspace would put it
+   *  straight back. */
+  closeTemporary: (path: string) => void;
+  /** Temporary → pinned. The chip moves group rather than duplicating. */
+  promoteTemporary: (path: string) => void;
+  /** Hydration only — replaces state without persisting. */
+  setRecentWorkspaces: (paths: string[]) => void;
+  removeRecent: (path: string) => void;
   /** Hydration only — replaces state without persisting. */
   setRecordingModes: (modes: Record<string, RecordingMode>, last: RecordingMode | null) => void;
   /** Record the mode a save actually used for one repo root and persist
    *  the FULL map (config merge is shallow — never patch one key blindly)
    *  plus the global last-used default. */
   setRecordingMode: (repoRoot: string, mode: RecordingMode) => void;
-  /** Probe git state for pins. Full sweep by default; pass a file path to
-   *  probe only the pins containing it (the post-save case). Fired on
-   *  pin-list changes (store subscription below), window focus, workspace
-   *  switch, and after saves — never on a timer. */
+  /** Probe git state for every chip in the bar — pinned AND temporary, so a
+   *  temporary folder wears the same glyph as a pinned one. Full sweep by
+   *  default; pass a file path to probe only the folders containing it (the
+   *  post-save case). Fired on bar-list changes (store subscription below),
+   *  window focus, workspace switch, and after saves — never on a timer. */
   refreshPinStatuses: (onlyContaining?: string) => Promise<void>;
+}
+
+/** Newest-first, and short enough to scan a dropdown without scrolling. */
+const RECENT_CAP = 10;
+
+/** Every folder the bar shows a chip for, pinned group first. Also the set
+ *  the monitors sweep — the two must not diverge, or a chip renders with no
+ *  glyph. */
+export function barWorkspaces(s: Pick<WorkspaceState, 'pinnedWorkspaces' | 'tempWorkspaces'>): string[] {
+  return [...s.pinnedWorkspaces, ...temporaryWorkspaces(s)];
+}
+
+/** The temporary group: everything open-but-unpinned. Filtered against the
+ *  pinned list at READ time rather than pruned on pin, so promoting a folder
+ *  cannot leave it rendered twice. */
+export function temporaryWorkspaces(s: Pick<WorkspaceState, 'pinnedWorkspaces' | 'tempWorkspaces'>): string[] {
+  return s.tempWorkspaces.filter((p) => !s.pinnedWorkspaces.some((q) => samePath(q, p)));
 }
 
 // In-flight coalescing for pin probes — triggers cluster (launch+drain,
@@ -118,6 +162,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   drives: [],
   favorites: [],
   pinnedWorkspaces: [],
+  tempWorkspaces: [],
+  recentWorkspaces: [],
   pinStatuses: {},
   pinVaults: {},
   recordingModes: {},
@@ -125,7 +171,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   openWorkspace: async (path: string) => {
     const workspace = await invoke<WorkspaceInfo>('open_workspace', { path });
-    set({ workspace, selectedFilePath: null, expandedDirs: new Set<string>() });
+    set((s) => ({
+      workspace,
+      selectedFilePath: null,
+      expandedDirs: new Set<string>(),
+      // The folder you are in always has a chip. Pinned ones already do;
+      // anything else joins the temporary group and STAYS there when you
+      // switch away, so the bar reads like a taskbar rather than a
+      // breadcrumb. Done here, in the one function every entry path funnels
+      // through — boot restore, OS file associations, the Explorer tree, the
+      // pins, and the palette — so none of them can forget.
+      tempWorkspaces:
+        s.pinnedWorkspaces.some((p) => samePath(p, workspace.path)) ||
+        s.tempWorkspaces.some((p) => samePath(p, workspace.path))
+          ? s.tempWorkspaces
+          : [...s.tempWorkspaces, workspace.path],
+    }));
     await get().refreshTree();
   },
 
@@ -135,7 +196,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     // in its file tree, not wherever the sidebar last was. The OS-open path
     // (openFromSystem) sets 'explorer' AFTER this, so its reveal still wins.
     get().setSidebarMode('workspace');
-    void persistConfigPatch({ last_workspace: path });
+    // Newest first, and the old entry for the same folder is dropped rather
+    // than left behind — a history that lists one folder twice is telling you
+    // about itself, not about your work.
+    const recents = [path, ...get().recentWorkspaces.filter((p) => !samePath(p, path))].slice(0, RECENT_CAP);
+    set({ recentWorkspaces: recents });
+    void persistConfigPatch({ last_workspace: path, recent_workspaces: recents });
     void get().refreshPinStatuses();
   },
 
@@ -328,8 +394,40 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   removePinnedWorkspace: (path) => {
     const next = get().pinnedWorkspaces.filter((p) => p !== path);
-    set({ pinnedWorkspaces: next });
+    set((s) => ({
+      pinnedWorkspaces: next,
+      // Unpinning the folder you are STANDING in must not delete its chip —
+      // the taskbar keeps a running app's button when you unpin it, and the
+      // invariant that the active folder always has one has to survive its
+      // own pin being removed. It lands in the temporary group, which is
+      // exactly what it now is.
+      tempWorkspaces:
+        samePath(path, s.workspace?.path ?? '') && !s.tempWorkspaces.some((p) => samePath(p, path))
+          ? [...s.tempWorkspaces, path]
+          : s.tempWorkspaces,
+    }));
     void persistConfigPatch({ pinned_workspaces: next });
+  },
+
+  closeTemporary: (path) => {
+    set((s) => ({ tempWorkspaces: s.tempWorkspaces.filter((p) => !samePath(p, path)) }));
+  },
+
+  promoteTemporary: (path) => {
+    // Pin first: temporaryWorkspaces filters against the pinned list at read
+    // time, so the chip is already in its new group before the temp entry
+    // goes — it can never blink out and back.
+    get().addPinnedWorkspace(path);
+    get().closeTemporary(path);
+  },
+
+  // Hydration path (main.tsx reads config.recent_workspaces) — no persist echo.
+  setRecentWorkspaces: (paths) => set({ recentWorkspaces: paths.slice(0, RECENT_CAP) }),
+
+  removeRecent: (path) => {
+    const next = get().recentWorkspaces.filter((p) => !samePath(p, path));
+    set({ recentWorkspaces: next });
+    void persistConfigPatch({ recent_workspaces: next });
   },
 
   setRecordingModes: (modes, last) => set({ recordingModes: modes, lastRecordingMode: last }),
@@ -341,7 +439,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   refreshPinStatuses: async (onlyContaining?: string) => {
-    const all = get().pinnedWorkspaces;
+    const all = barWorkspaces(get());
     const pins = onlyContaining
       ? all.filter((p) => isInside(onlyContaining, p))
       : all;
@@ -388,9 +486,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 // add, unpin) triggers a full sweep — unpin prunes its stale status via the
 // full-refresh replace. Window focus catches commits made outside the app.
 let prevPins = useWorkspaceStore.getState().pinnedWorkspaces;
+let prevTemps = useWorkspaceStore.getState().tempWorkspaces;
 useWorkspaceStore.subscribe((state) => {
-  if (state.pinnedWorkspaces !== prevPins) {
+  // Temporary chips are monitors too, so opening a folder has to sweep for
+  // the same reason pinning one does — otherwise the new chip renders with
+  // the neutral folder glyph until something else happens to trigger a sweep.
+  if (state.pinnedWorkspaces !== prevPins || state.tempWorkspaces !== prevTemps) {
     prevPins = state.pinnedWorkspaces;
+    prevTemps = state.tempWorkspaces;
     void state.refreshPinStatuses();
   }
 });

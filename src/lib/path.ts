@@ -44,6 +44,18 @@ export function samePath(a: string, b: string): boolean {
   return normalizePath(a).toLowerCase() === normalizePath(b).toLowerCase();
 }
 
+/** Display form of a path with the home directory collapsed to `~`.
+ *
+ *  Pure — `homeDir` is passed in rather than read from a store, so this stays
+ *  a comparator-style helper and renders the raw path when home is not known
+ *  yet instead of guessing at one. */
+export function collapseHome(path: string, homeDir: string | null): string {
+  const p = normalizePath(path);
+  if (!homeDir) return p;
+  const home = normalizePath(homeDir);
+  return isInside(p, home) ? `~${p.slice(home.length)}` : p;
+}
+
 /** Join a folder and a name into a path, normalising the folder first. */
 export function joinPath(dir: string, name: string): string {
   const d = normalizePath(dir);
