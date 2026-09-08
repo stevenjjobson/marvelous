@@ -24,8 +24,12 @@ interface ContentMatch {
 interface FileMatches {
   path: string;
   title: string;
+  /** The rows to show — one per matching line, capped. */
   matches: ContentMatch[];
-  more: boolean;
+  /** Complete counts, taken past the row cap, so the header can describe what
+   *  was found even when the list under it is trimmed. */
+  lines: number;
+  occurrences: number;
 }
 interface FileStat {
   path: string;
@@ -78,7 +82,8 @@ type Row =
   | { kind: 'look'; key: string; path: string; name: string; summary: string; status: GitStatus | null | undefined; vault: boolean; index: number }
   | { kind: 'file'; key: string; path: string; name: string; dir: string }
   | { kind: 'action'; key: string }
-  | { kind: 'head'; key: string; path: string; title: string; count: number; more: boolean }
+  | { kind: 'head'; key: string; path: string; title: string; story: string }
+  | { kind: 'more'; key: string; hidden: number }
   | { kind: 'hit'; key: string; path: string; line: number; col: number; len: number; text: string };
 
 /**
@@ -166,6 +171,22 @@ function rowFilePath(row: Row | undefined): string | null {
   if (!row) return null;
   if (row.kind !== 'file' && row.kind !== 'hit') return null;
   return viewerKindForPath(row.path) === 'pdf' ? null : row.path;
+}
+
+/**
+ * What was found in one file, as a sentence rather than a number.
+ *
+ * Matches and lines are different counts and can legitimately differ — a line
+ * holding the term twice is one place to go and two matches — so a bare number
+ * would mean whichever of the two the reader happened to assume, and would
+ * disagree with the status bar's count once the file is open. Saying both,
+ * and only when they differ, makes the relationship the point instead of the
+ * discrepancy.
+ */
+function matchStory(f: FileMatches): string {
+  const m = `${f.occurrences.toLocaleString()} ${f.occurrences === 1 ? 'match' : 'matches'}`;
+  if (f.occurrences === f.lines) return m;
+  return `${m} in ${f.lines.toLocaleString()} lines`;
 }
 
 /** One look-in row's right-hand summary, in the bar's own vocabulary. */
@@ -315,23 +336,21 @@ function Palette() {
     const out: Row[] = names.map((n) => ({ kind: 'file', key: `f:${n.path}`, ...n }));
     out.push({ kind: 'action', key: 'action' });
     for (const f of content?.files ?? []) {
-      out.push({
-        kind: 'head',
-        key: `h:${f.path}`,
-        path: f.path,
-        title: f.title,
-        count: f.matches.length,
-        more: f.more,
-      });
+      out.push({ kind: 'head', key: `h:${f.path}`, path: f.path, title: f.title, story: matchStory(f) });
       for (const m of f.matches) {
         out.push({ kind: 'hit', key: `m:${f.path}:${m.line}`, path: f.path, ...m });
       }
+      // The rows stop at the cap; saying so is the difference between a list
+      // that is trimmed and a list that quietly claims to be complete.
+      const hidden = f.lines - f.matches.length;
+      if (hidden > 0) out.push({ kind: 'more', key: `x:${f.path}`, hidden });
     }
     return out;
   }, [names, searchable, content, looks]);
 
-  // A file header is a label, not a destination — the line under it is.
-  const isTarget = (r: Row | undefined) => !!r && r.kind !== 'head';
+  // A file header is a label, not a destination — the line under it is. So is
+  // the "more" tail, which reports what is missing rather than offering it.
+  const isTarget = (r: Row | undefined) => !!r && r.kind !== 'head' && r.kind !== 'more';
   // Negative stays negative: that is "nothing selected", not "clamp me to the
   // first row". The tree refresh landing mid-type can otherwise shorten the
   // list under a selection that was valid a moment ago, so a positive index
@@ -621,7 +640,6 @@ function Palette() {
           {rows.map((row, i) => {
             if (row.kind === 'head') {
               const headSize = sizeOf(row.path);
-              const plural = row.count === 1 && !row.more ? 'match' : 'matches';
               return (
                 <div
                   key={row.key}
@@ -632,16 +650,23 @@ function Palette() {
                   <span className="flex-1 min-w-0 truncate text-[11px] text-[var(--color-text-secondary)]">
                     {row.title}
                   </span>
-                  {/* The match count takes the folder column's slot so the two
-                      size columns stay where the file rows above put them —
-                      one grid down the whole list, not two that nearly line
-                      up. */}
-                  <span className={COL_DIR}>
-                    {row.count}
-                    {row.more ? '+' : ''} {plural}
-                  </span>
+                  {/* The story takes the folder column's slot so the two size
+                      columns stay where the file rows above put them — one
+                      grid down the whole list, not two that nearly line up. */}
+                  <span className={COL_DIR}>{row.story}</span>
                   <span className={COL_LINES}>{headSize?.lines}</span>
                   <span className={COL_TOKENS}>{headSize?.tokens}</span>
+                </div>
+              );
+            }
+
+            if (row.kind === 'more') {
+              return (
+                <div
+                  key={row.key}
+                  className="px-4 py-0.5 pl-[68px] text-[10px] italic text-[var(--color-text-muted)]"
+                >
+                  + {row.hidden.toLocaleString()} more {row.hidden === 1 ? 'line' : 'lines'} in this file
                 </div>
               );
             }

@@ -55,9 +55,15 @@ pub struct FileMatches {
     pub path: String,
     /// Filename WITH extension — the palette shows names the same way.
     pub title: String,
+    /// The rows to show — one per matching line, capped. Deliberately NOT the
+    /// whole story: `lines` and `occurrences` are complete, so the header can
+    /// say what was found even when the list below it is trimmed.
     pub matches: Vec<ContentMatch>,
-    /// This file held more matches than were returned.
-    pub more: bool,
+    /// Every line holding a match, counted past the row cap.
+    pub lines: usize,
+    /// Every occurrence, counted past the row cap — more than `lines` when a
+    /// line holds the term twice.
+    pub occurrences: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -87,30 +93,46 @@ fn folded(c: char, case_sensitive: bool) -> char {
     }
 }
 
-/// First occurrence of an already-folded needle in `hay`, as a CHAR index.
-fn find_first(hay: &[char], needle: &[char], case_sensitive: bool) -> Option<usize> {
+/// Where the first occurrence of an already-folded needle starts, and how many
+/// there are on this line.
+///
+/// Non-overlapping, advancing by the needle's own length — the same walk
+/// CodeMirror's search cursor makes, so the count the palette shows for a file
+/// and the count the status bar shows once you open it are the same number
+/// arrived at the same way.
+fn occurrences_in(hay: &[char], needle: &[char], case_sensitive: bool) -> (Option<usize>, usize) {
     if needle.is_empty() || needle.len() > hay.len() {
-        return None;
+        return (None, 0);
     }
-    for start in 0..=(hay.len() - needle.len()) {
+    let (mut first, mut count, mut start) = (None, 0usize, 0usize);
+    while start + needle.len() <= hay.len() {
         if (0..needle.len()).all(|i| folded(hay[start + i], case_sensitive) == needle[i]) {
-            return Some(start);
+            if first.is_none() {
+                first = Some(start);
+            }
+            count += 1;
+            start += needle.len();
+        } else {
+            start += 1;
         }
     }
-    None
+    (first, count)
 }
 
-/// One match per matching LINE, at its first occurrence. The row's action is
+/// One ROW per matching line, at its first occurrence — the row's action is
 /// "jump to this line", so a line naming the query three times is one place to
-/// go, not three.
+/// go, not three — plus how many times it actually occurs there, which is what
+/// lets the file's header report matches and lines as one sentence instead of
+/// one number whose units the reader has to know.
 fn scan_line(
     line: &str,
     line_no: usize,
     needle: &[char],
     case_sensitive: bool,
-) -> Option<ContentMatch> {
+) -> Option<(ContentMatch, usize)> {
     let chars: Vec<char> = line.chars().collect();
-    let at = find_first(&chars, needle, case_sensitive)?;
+    let (first, occurrences) = occurrences_in(&chars, needle, case_sensitive);
+    let at = first?;
 
     // Window around the hit. A 4000-char minified line with its match at 3800
     // must not come back as the first 300 chars plus an offset pointing off
@@ -138,7 +160,7 @@ fn scan_line(
         text.push('…');
     }
 
-    Some(ContentMatch { line: line_no, col, len, text })
+    Some((ContentMatch { line: line_no, col, len, text }, occurrences))
 }
 
 struct Scan<'a> {
@@ -167,16 +189,21 @@ impl Scan<'_> {
 
         let cap = MAX_MATCHES_PER_FILE.min(self.budget());
         let mut matches = Vec::new();
-        let mut more = false;
+        let mut lines = 0usize;
+        let mut occurrences = 0usize;
+        // The whole file is walked even once the row cap is reached: the rows
+        // are what you can click, but the counts are what the header claims,
+        // and a claim that stopped counting at twenty would be a guess wearing
+        // a number's clothes.
         for (i, line) in content.lines().enumerate() {
-            let Some(m) = scan_line(line, i, self.needle, self.case_sensitive) else {
+            let Some((m, n)) = scan_line(line, i, self.needle, self.case_sensitive) else {
                 continue;
             };
-            if matches.len() == cap {
-                more = true;
-                break;
+            lines += 1;
+            occurrences += n;
+            if matches.len() < cap {
+                matches.push(m);
             }
-            matches.push(m);
         }
         if matches.is_empty() {
             return;
@@ -189,7 +216,8 @@ impl Scan<'_> {
             path: path.to_string_lossy().to_string(),
             title,
             matches,
-            more,
+            lines,
+            occurrences,
         });
     }
 
@@ -352,7 +380,7 @@ mod scan_tests {
     /// test that asserts on the highlighted SLICE tests what the reader sees.
     fn hit(line: &str, needle: &str, case_sensitive: bool) -> (String, String) {
         let folded_needle: Vec<char> = needle.chars().map(|c| folded(c, case_sensitive)).collect();
-        let m = scan_line(line, 0, &folded_needle, case_sensitive).expect("expected a match");
+        let (m, _) = scan_line(line, 0, &folded_needle, case_sensitive).expect("expected a match");
         let chars: Vec<char> = m.text.chars().collect();
         (
             m.text.clone(),
@@ -424,7 +452,7 @@ mod scan_tests {
         let needle = "z".repeat(400);
         let line = format!("prefix {needle}");
         let folded_needle: Vec<char> = needle.chars().collect();
-        let m = scan_line(&line, 0, &folded_needle, true).expect("expected a match");
+        let (m, _) = scan_line(&line, 0, &folded_needle, true).expect("expected a match");
         assert!(m.col + m.len <= m.text.chars().count());
     }
 
@@ -525,6 +553,8 @@ mod walk_tests {
 
         assert_eq!(scan.files.len(), 1);
         assert_eq!(scan.files[0].matches.len(), MAX_MATCHES_PER_FILE);
-        assert!(scan.files[0].more, "the file held more than it returned");
+        // The ROWS are capped; the counts are not.
+        assert_eq!(scan.files[0].lines, MAX_MATCHES_PER_FILE + 5);
+        assert_eq!(scan.files[0].occurrences, MAX_MATCHES_PER_FILE + 5);
     }
 }
