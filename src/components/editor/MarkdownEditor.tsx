@@ -38,6 +38,31 @@ import { useMemo, useEffect, useRef, useState } from 'react';
  *  however much taller the image would have been. */
 const LP_IMG_MAX_HEIGHT = 320;
 
+/**
+ * Announce that the height map learned something, so everything drawn from it
+ * hears about it.
+ *
+ * Banking a height is not the same as publishing one. CodeMirror only re-reads
+ * `estimatedHeight` when the decoration is rebuilt, and the minimap only
+ * re-folds its layout on `layoutFactsEffect` — so a height recorded and left
+ * there changes nothing that is already on screen. The background prewarm has
+ * always announced its findings (`settled`); a widget that learns its OWN
+ * height asynchronously did not, which never showed while the prewarm reached
+ * every image first. Click-to-load changed that: a remote image is skipped by
+ * the prewarm by design, so the widget's `onload` is now the FIRST time that
+ * height is ever known, down the path that told nobody.
+ *
+ * Coalesced on the same 120ms as `settled`, so a burst of images finishing
+ * together costs one rebuild rather than one each.
+ */
+let layoutFactsTimer: number | undefined;
+function announceLayoutFacts(view: EditorView): void {
+  window.clearTimeout(layoutFactsTimer);
+  layoutFactsTimer = window.setTimeout(() => {
+    if (view.dom.isConnected) view.dispatch({ effects: layoutFactsEffect.of(null) });
+  }, 120);
+}
+
 export const editorTheme = EditorView.theme({
   '&': {
     backgroundColor: 'var(--color-bg-editor)',
@@ -1139,7 +1164,13 @@ class ImageWidget extends WidgetType {
     img.onload = () => {
       view.requestMeasure({
         read: () => img.getBoundingClientRect().height,
-        write: (h: number) => recordWidgetHeight(this.key, h),
+        write: (h: number) => {
+          recordWidgetHeight(this.key, h);
+          // Banked is not published — see announceLayoutFacts. Without this
+          // the minimap keeps drawing this image as the ONE SOURCE LINE it is
+          // written on, and every tick below it sits at the wrong height.
+          announceLayoutFacts(view);
+        },
       });
     };
     const load = () => {
