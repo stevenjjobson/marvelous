@@ -83,6 +83,7 @@ pub fn run() {
             file_ops::fs_rewrite_spans,
             outline_commands::markdown_headings,
             search_commands::search_workspace,
+            search_commands::file_stats,
             watch_commands::watch_files,
             git_commands::git_discover_root,
             git_commands::git_repo_status,

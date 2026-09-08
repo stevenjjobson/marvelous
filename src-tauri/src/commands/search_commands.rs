@@ -284,6 +284,66 @@ pub async fn search_workspace(
     .map_err(|e| AppError::Config(format!("search task failed: {e}")))
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FileStat {
+    pub path: String,
+    pub lines: usize,
+    pub chars: usize,
+    pub words: usize,
+}
+
+/// Size counts for a set of files, taken where the bytes already are.
+///
+/// The palette wants three numbers per file, not the file — reading fifty
+/// documents across IPC to count their lines would cost megabytes to learn
+/// kilobytes. The token ESTIMATE is not computed here: that formula lives in
+/// lib/tokens on the frontend, shared with the status bar, and a second copy
+/// in Rust would eventually describe the same file with a different number.
+///
+/// Anything uncountable is silently omitted — too large, not UTF-8, or gone
+/// since the tree saw it. A missing row renders as no column at all, which is
+/// honest, rather than as a zero, which is a lie.
+#[tauri::command]
+pub async fn file_stats(paths: Vec<String>) -> Result<Vec<FileStat>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(paths.len());
+        for path in paths {
+            let p = Path::new(&path);
+            if fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX) > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(p) else {
+                continue;
+            };
+            // Matches the status bar's own word split exactly (space, newline,
+            // tab, CR — not the whole Unicode whitespace class), so the two
+            // surfaces cannot report different sizes for one file.
+            let mut words = 0usize;
+            let mut in_word = false;
+            for c in content.chars() {
+                if matches!(c, ' ' | '\n' | '\t' | '\r') {
+                    in_word = false;
+                } else if !in_word {
+                    words += 1;
+                    in_word = true;
+                }
+            }
+            out.push(FileStat {
+                path,
+                // Newlines plus one, NOT `lines().count()`: the status bar
+                // counts this way, and the two differ by one on every file
+                // that ends with a newline — which is most of them.
+                lines: content.bytes().filter(|b| *b == b'\n').count() + 1,
+                chars: content.chars().count(),
+                words,
+            });
+        }
+        out
+    })
+    .await
+    .map_err(|e| AppError::Config(format!("file stats task failed: {e}")))
+}
+
 #[cfg(test)]
 mod scan_tests {
     use super::{folded, scan_line};

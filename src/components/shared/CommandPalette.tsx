@@ -9,6 +9,7 @@ import { useFuzzySearch } from '../../hooks/useFuzzySearch';
 import { flattenTree } from '../../lib/file-index';
 import { openFileAtLine } from '../../lib/reveal';
 import { basename, collapseHome, normalizePath, samePath } from '../../lib/path';
+import { compactCount, estimateTokens } from '../../lib/tokens';
 import type { GitStatus, WorkspaceInfo } from '../../lib/types';
 
 /** Mirrors of the Rust types in src-tauri/src/commands/search_commands.rs. */
@@ -25,6 +26,12 @@ interface FileMatches {
   title: string;
   matches: ContentMatch[];
   more: boolean;
+}
+interface FileStat {
+  path: string;
+  lines: number;
+  chars: number;
+  words: number;
 }
 interface SearchResponse {
   files: FileMatches[];
@@ -208,6 +215,13 @@ function Palette() {
   // for. Recording only the content SCAN was too narrow: finding a file by
   // name is a search too, and is much the commoner one — so the status bar sat
   // there showing nothing after the case that happens most.
+  // Size counts per file, filled in behind the list. Null marks a file that
+  // could not be counted, so a failure is remembered rather than re-requested
+  // on every keystroke. Cleared with the palette, so a file edited between
+  // openings is counted afresh.
+  const statsRef = useRef(new Map<string, { lines: number; tokens: number } | null>());
+  const [, bumpStats] = useState(0);
+
   const queryRef = useRef(query);
   useEffect(() => { queryRef.current = query; }, [query]);
   useEffect(() => () => {
@@ -343,6 +357,41 @@ function Palette() {
   useEffect(() => {
     listRef.current?.querySelector(`[data-row="${sel}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [sel]);
+
+  // Counts arrive AFTER the rows, never as a condition of showing them: the
+  // list is useful the instant it renders, and a column that fills in a beat
+  // later costs nothing, while a list that waited for one would feel slow on
+  // every keystroke. Debounced so a burst of typing asks once.
+  useEffect(() => {
+    const wanted = rows
+      .filter((r) => r.kind === 'file' || r.kind === 'head')
+      .map((r) => r.path)
+      .filter((p) => !statsRef.current.has(p));
+    if (wanted.length === 0) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void invoke<FileStat[]>('file_stats', { paths: wanted })
+        .then((stats) => {
+          if (!live) return;
+          for (const s of stats) {
+            statsRef.current.set(s.path, { lines: s.lines, tokens: estimateTokens(s.chars, s.words) });
+          }
+          // Whatever did not come back cannot be counted — remember that too,
+          // or every render asks again for the same unreadable file.
+          for (const p of wanted) if (!statsRef.current.has(p)) statsRef.current.set(p, null);
+          bumpStats((n) => n + 1);
+        })
+        .catch(() => {});
+    }, 150);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [rows]);
+
+  /** "412 lines · ~1.2k tokens", or nothing at all when the file could not be
+   *  counted. Never a zero — that would read as a fact. */
+  const sizeOf = (path: string): string | null => {
+    const s = statsRef.current.get(path);
+    return s ? `${compactCount(s.lines)} lines · ~${compactCount(s.tokens)} tokens` : null;
+  };
 
   const runContentSearch = async () => {
     if (!searchable || searching) return;
@@ -485,7 +534,10 @@ function Palette() {
       onClick={(e) => { if (e.target === e.currentTarget) close(); }}
     >
       <div
-        className="w-[640px] max-w-[90vw] max-h-[64vh] flex flex-col overflow-hidden bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-lg)] shadow-2xl"
+        // Wider and taller than it was: the rows now carry a size column as
+        // well as a folder, and the footer's key caps need room the old width
+        // was taking from the scan stats.
+        className="w-[760px] max-w-[92vw] max-h-[72vh] flex flex-col overflow-hidden bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-lg)] shadow-2xl"
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--color-border)]">
@@ -564,7 +616,12 @@ function Palette() {
                   <span className="truncate normal-case tracking-normal text-[11px] text-[var(--color-text-secondary)]">
                     {row.title}
                   </span>
-                  <span className="ml-auto shrink-0">
+                  {sizeOf(row.path) && (
+                    <span className="shrink-0 normal-case tracking-normal tabular-nums">
+                      {sizeOf(row.path)}
+                    </span>
+                  )}
+                  <span className="ml-auto shrink-0" title="matches in this file">
                     {row.count}
                     {row.more ? '+' : ''}
                   </span>
@@ -635,6 +692,7 @@ function Palette() {
               );
             }
 
+            const size = sizeOf(row.path);
             return (
               <button
                 key={row.key}
@@ -645,11 +703,12 @@ function Palette() {
               >
                 <FileText size={13} className="shrink-0 text-[var(--color-text-muted)]" />
                 <span className="text-[12px] text-[var(--color-text-primary)] truncate">{row.name}</span>
-                {row.dir && (
-                  <span className="ml-auto min-w-0 shrink pl-3 text-[10px] text-[var(--color-text-muted)] truncate">
-                    {row.dir}
-                  </span>
-                )}
+                {/* Folder yields, size does not: the folder is context you can
+                    infer from the name, the size is the number you came for. */}
+                <span className="ml-auto flex items-baseline gap-3 min-w-0 pl-3 text-[10px] text-[var(--color-text-muted)]">
+                  {row.dir && <span className="truncate">{row.dir}</span>}
+                  {size && <span className="shrink-0 tabular-nums">{size}</span>}
+                </span>
               </button>
             );
           })}

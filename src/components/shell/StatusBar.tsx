@@ -5,6 +5,7 @@ import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore'
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
 import { zoomStep, zoomReset } from '../../lib/zoom';
 import { togglePalette, openPaletteWith } from '../../lib/palette';
+import { compactCount as compact, estimateTokens } from '../../lib/tokens';
 
 /** Human label for the status bar: language-data name for code files
  *  (e.g. "Rust", "Python"), the editor language otherwise. */
@@ -19,9 +20,6 @@ import { persistConfigPatch } from '../../lib/config';
 import { THEMES } from '../../lib/themes';
 import type { ThemeName } from '../../lib/types';
 
-// Thousands stay exact; past 10k the status bar has no room for six digits of
-// a number that is an estimate anyway.
-const compact = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : n.toLocaleString());
 
 // Keyboard-shortcuts reference — status-bar far right, opens upward.
 // Lists only shortcuts that actually exist; extend alongside new bindings.
@@ -165,16 +163,10 @@ export function StatusBar() {
     for (let i = active.content.indexOf('\n'); i !== -1; i = active.content.indexOf('\n', i + 1)) n++;
     return n;
   }, [active?.content]);
-  // Characters and an ESTIMATED token count, in one pass over the doc (same
-  // per-keystroke cost posture as lineCount above, gated by useMemo).
-  //
-  // The token figure is deliberately an estimate, always rendered with a "~":
-  // an exact count needs the target model's own BPE vocabulary, and Marvelous
-  // ships no tokenizer. It blends the two standard approximations — ~4 chars
-  // per token and ~0.75 words per token — by taking the larger, which tracks
-  // real BPE counts better than either alone across prose and markdown
-  // (code and tables are denser, so chars/4 dominates there; flowing prose
-  // lands on the word ratio).
+  // Characters and words in one pass over the doc (same per-keystroke cost
+  // posture as lineCount above, gated by useMemo). The estimate itself lives
+  // in lib/tokens, shared with the Ctrl+K results column — two copies of this
+  // formula would describe the same file with different numbers.
   const { charCount, tokenEstimate } = useMemo(() => {
     if (!active) return { charCount: 0, tokenEstimate: 0 };
     const text = active.content;
@@ -186,10 +178,7 @@ export function StatusBar() {
       if (space) inWord = false;
       else if (!inWord) { words++; inWord = true; }
     }
-    return {
-      charCount: text.length,
-      tokenEstimate: Math.max(Math.round(text.length / 4), Math.round(words / 0.75)),
-    };
+    return { charCount: text.length, tokenEstimate: estimateTokens(text.length, words) };
   }, [active?.content]);
   const label = useMemo(
     () => (active && !active.viewerKind ? languageLabel(active.path) : null),
