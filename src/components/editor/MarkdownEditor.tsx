@@ -2247,20 +2247,23 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
     // is gated the same way on purpose (getSearchQuery falls back to a
     // selection-derived query, which must never drive repaints).
     if (pendingReveal.query) {
-      // Query FIRST. openSearchPanel re-derives the query from the selection
-      // and only falls back to the stored spec — which is ours only if it is
-      // already stored. The reveal above leaves an empty cursor, so the
-      // fallback is what wins.
+      // PANEL FIRST, then the query. This ordering is load-bearing and was
+      // measured, not reasoned: ForgeNTT ships the same seeded find (e85aa4d)
+      // and a hand-test there found that a setSearchQuery dispatched BEFORE
+      // the panel opens can be lost — openSearchPanel re-derives the query in
+      // its own transaction, and any path where the state field is not already
+      // installed drops the earlier one silently. Opening first and setting
+      // after cannot lose it either way.
       //
       // literal: true because the scan was a plain substring match; without it
       // a term containing a backslash escape would be interpreted rather than
       // found, and the editor would disagree with the result that sent it here.
+      openSearchPanel(view);
       view.dispatch({
         effects: setSearchQuery.of(
           new SearchQuery({ search: pendingReveal.query, caseSensitive: false, literal: true }),
         ),
       });
-      openSearchPanel(view);
       // openSearchPanel focuses and selects its own field — right when you
       // pressed Ctrl+F, wrong when you arrived by opening a result, where the
       // document is what you came to read. F3 still steps through matches from

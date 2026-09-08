@@ -523,10 +523,16 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         try {
           const was = searchPanelOpen(u.startState);
           const is = searchPanelOpen(u.state);
-          if (was !== is) return true; // ticks appear/vanish with the panel
-          if (!is) return false;
-          if (u.selectionSet) return true; // active-match band follows findNext
-          return !getSearchQuery(u.startState).eq(getSearchQuery(u.state));
+          if (was !== is) return true; // wash and dim appear/vanish with the panel
+          const q0 = getSearchQuery(u.startState);
+          const q1 = getSearchQuery(u.state);
+          if (!q0.eq(q1)) return true; // the query moved — the ticks follow it
+          // Selection moves only matter while a query is ACTIVE: the wash
+          // follows findNext with the panel open, and with it closed the
+          // selection can still flip a fieldless view's derived query.
+          // Ordinary editing still costs nothing.
+          if (u.selectionSet && (is || q1.search.length > 0)) return true;
+          return false;
         } catch {
           return false; // fail-soft — never white-screen the editor
         }
@@ -986,18 +992,31 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           ctx.fillRect(0, y, GUTTER_W, h);
         }
 
-        // Search matches — panel-open gated (same reason as searchStateChanged:
-        // the defaultQuery selection fallback must never paint). The active
-        // match gets a full-width wash UNDER the text, same layering as the
-        // diff bands; every match collects a tick for the right-edge lane,
-        // drawn AFTER the text so dense texture can't bury it. The lane's
+        // Search matches. Ticks render for any ACTIVE query, panel open or
+        // closed, so a term handed in by a search result keeps its marks
+        // instead of needing Ctrl+F pressed to reveal them. The active-match
+        // wash and the texture dim stay tied to the OPEN panel, so a lingering
+        // query keeps its lane without fading the document for good.
+        //
+        // `sel.empty` is what replaces the old panel gate: a view WITHOUT the
+        // search field derives its query from the selection, and painting that
+        // would light the lane every time someone selected a word. Ported from
+        // ForgeNTT e85aa4d, where this lane originally came from Marvelous and
+        // the operator hand-test found it invisible without Ctrl+F.
+        //
+        // The active match gets a full-width wash UNDER the text, same layering
+        // as the diff bands; every match collects a tick for the right-edge
+        // lane, drawn AFTER the text so dense texture can't bury it. The lane's
         // 4px is free by construction: word runs end at W-4, diff owns the
         // left strip.
         let searchTicks: { y: number; h: number }[] = [];
+        let searchPanelShowing = false;
         try {
-          if (searchPanelOpen(view.state)) {
+          searchPanelShowing = searchPanelOpen(view.state);
+          {
             const query = getSearchQuery(view.state);
-            if (query.search && query.valid) {
+            const selNow = view.state.selection.main;
+            if (query.search.length > 0 && query.valid && (searchPanelShowing || selNow.empty)) {
               const sel = view.state.selection.main;
               const cursor = query.getCursor(view.state) as Iterator<{ from: number; to: number }>;
               let guard = 0; // absolute cycle cap — pathological regexps
@@ -1009,7 +1028,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
                 const y = (lay.top[ln] ?? 0) - origin;
                 const h = Math.max(2, (lay.top[ln + 1] ?? lay.totalH) - (lay.top[ln] ?? 0));
                 searchTicks.push({ y, h });
-                if (from === sel.from && to === sel.to) {
+                if (searchPanelShowing && from === sel.from && to === sel.to) {
                   ctx.globalAlpha = 0.18;
                   ctx.fillStyle = searchColor;
                   ctx.fillRect(GUTTER_W, y, W - GUTTER_W, h);
@@ -1033,7 +1052,9 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // where their text ends. Code fences render as one ruled block.
         // Blank lines stay gaps — that is what keeps paragraph boundaries
         // visible. Faded while search matches show.
-        const dim = searchTicks.length > 0 ? 0.35 : 1;
+        // Faded while the PANEL is showing matches — a query that lingers
+        // after the panel closes keeps its ticks but not the fade.
+        const dim = searchPanelShowing && searchTicks.length > 0 ? 0.35 : 1;
 
 
         // Grouped rendered objects: consecutive fence/table source lines
