@@ -5,8 +5,8 @@ mod launch;
 mod state;
 
 use commands::{
-    config_commands, file_ops, fs_commands, git_commands, outline_commands, watch_commands,
-    workspace_commands,
+    config_commands, file_ops, fs_commands, git_commands, outline_commands, search_commands,
+    watch_commands, workspace_commands,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -82,6 +82,7 @@ pub fn run() {
             file_ops::fs_trash,
             file_ops::fs_rewrite_spans,
             outline_commands::markdown_headings,
+            search_commands::search_workspace,
             watch_commands::watch_files,
             git_commands::git_discover_root,
             git_commands::git_repo_status,

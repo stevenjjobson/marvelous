@@ -108,6 +108,14 @@ interface EditorState {
   /** Save panel (Ctrl+S / toolbar Save): visible-impact save flow. Global
    *  so the App-level keyboard handler can open/confirm it. */
   savePanelOpen: boolean;
+  /** A line some other surface has asked to be revealed in a file (0-based).
+   *  Consumed by MarkdownEditor once THAT file's content has rendered, which
+   *  is why this is a store field and not a scroll issued at the call site:
+   *  the editor is not remounted on a tab switch (panelKey carries panel ids,
+   *  not the path), so the live EditorView still holds the PREVIOUS document
+   *  for a beat after the tab changes. Scrolling it then lands on the wrong
+   *  line of the wrong file, or throws past the end of a shorter one. */
+  pendingReveal: { path: string; line: number } | null;
 
   openFile: (tab: EditorTab) => void;
   closeTab: (path: string) => void;
@@ -135,6 +143,8 @@ interface EditorState {
   snapshotPreTransfer: (path: string, content: string, wasDirty: boolean) => void;
   restorePreTransfer: (path: string) => void;
   setSavePanelOpen: (open: boolean) => void;
+  requestReveal: (path: string, line: number) => void;
+  clearReveal: () => void;
 }
 
 /** New snapshots map without `path` — shared by every clearing site. */
@@ -180,6 +190,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   compareState: null,
   preTransferSnapshots: {},
   savePanelOpen: false,
+  pendingReveal: null,
 
   openFile: (tab) => {
     // Mode steering (modeOverrideFor) runs on BOTH branches — re-activating an
@@ -383,4 +394,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   setSavePanelOpen: (open) => set({ savePanelOpen: open }),
+  requestReveal: (path, line) => set({ pendingReveal: { path, line } }),
+  clearReveal: () => set({ pendingReveal: null }),
 }));

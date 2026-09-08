@@ -4,6 +4,8 @@
 //   CODE_EXTS (editorStore) = what parses as code
 //   fileAssociations        = what the installer CLAIMS as a default
 //   MV_OPENWITH (nsh hook)  = what it offers in Open-with without claiming
+// Plus one SUBTRACTION from the first: SEARCH_SKIP_EXTS (search_commands.rs)
+// = what the tree shows because it RENDERS rather than because it is text.
 // The last two are deliberately different sets — see installer-hooks.nsh for
 // why a contested extension gets the second and never the first.
 // Invariants: CODE_EXTS ⊆ FILE_EXTS; viewer exts ∈ FILE_EXTS;
@@ -59,4 +61,15 @@ for (const e of releasedExts) if (assocExts.includes(e)) fail(`ext '${e}' is bot
 const unclaimedExts = [...hook.matchAll(/^\s*!insertmacro MV_UNCLAIM\s+"([a-z0-9]+)"/gm)].map((m) => m[1]);
 for (const e of assocExts) if (!unclaimedExts.includes(e)) fail(`claimed ext '${e}' has no MV_UNCLAIM — uninstall would leave it pointing at a deleted ProgID`);
 
-if (process.exitCode !== 1) console.log(`check-ext-sync: OK (${fileExts.size} tree exts, ${codeExts.length} code exts, ${assocExts.length} claimed, ${openWithExts.length} open-with)`);
+// The content scan walks FILE_EXTS minus its own skip list — a SUBTRACTION,
+// not a fifth parallel list. An entry that names nothing in FILE_EXTS is
+// therefore dead: it reads as "we thought about this type" while the scan was
+// never going to reach it, and the day it joins FILE_EXTS it gets scanned as
+// text with nobody the wiser.
+const search = read('src-tauri/src/commands/search_commands.rs');
+const searchBlock = search.match(/const SEARCH_SKIP_EXTS[^=]*=\s*&\[([^\]]+)\]/s)?.[1];
+if (!searchBlock) throw new Error('SEARCH_SKIP_EXTS not found in search_commands.rs');
+const scanSkipExts = [...searchBlock.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]);
+for (const e of scanSkipExts) if (!fileExts.has(e)) fail(`SEARCH_SKIP_EXTS '${e}' is not in FILE_EXTS — the scan never reaches it, so the exclusion is dead`);
+
+if (process.exitCode !== 1) console.log(`check-ext-sync: OK (${fileExts.size} tree exts, ${codeExts.length} code exts, ${assocExts.length} claimed, ${openWithExts.length} open-with, ${scanSkipExts.length} scan-skipped)`);

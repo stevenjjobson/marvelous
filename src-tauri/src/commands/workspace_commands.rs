@@ -7,8 +7,9 @@ use crate::error::AppError;
 use crate::git;
 use crate::state::AppState;
 
-/// Directories never worth walking for a markdown workspace.
-const SKIP_DIRS: &[&str] = &[
+/// Directories never worth walking for a markdown workspace. Shared with the
+/// content scan (search_commands) so the two see one workspace.
+pub(crate) const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
     "target",
@@ -25,7 +26,10 @@ const SKIP_DIRS: &[&str] = &[
 /// parses via @codemirror/language-data, keep in sync with CODE_EXTS in
 /// src/stores/editorStore.ts) and pdf/html/htm open as viewer tabs
 /// (viewerKindForPath, same file).
-const FILE_EXTS: &[&str] = &[
+/// Shared with the content scan (search_commands), which subtracts its own
+/// SEARCH_SKIP_EXTS from this — the scan must never reach a file the tree
+/// does not show.
+pub(crate) const FILE_EXTS: &[&str] = &[
     "md", "markdown", "yaml", "yml", "json", "toml", "txt",
     "js", "jsx", "ts", "tsx", "py", "rs", "go", "java",
     "c", "cpp", "h", "cs", "sh", "ps1", "css", "sql", "xml",

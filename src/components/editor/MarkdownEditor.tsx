@@ -2145,6 +2145,28 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
     if (viewRef.current) clearActiveEditorView(viewRef.current);
   }, []);
 
+  // Consume a reveal parked by another surface (a content-search hit). Keyed
+  // on the CONTENT as well as the request: the <CodeMirror> child applies a
+  // new `value` in its own effect, and a child's effects run before its
+  // parent's, so by the time this fires the document on screen is the one the
+  // reveal names. Doing the scroll at the call site instead would race a view
+  // that is still holding the outgoing tab's text.
+  const pendingReveal = useEditorStore((s) => s.pendingReveal);
+  useEffect(() => {
+    if (!pendingReveal || pendingReveal.path !== activeTabPath) return;
+    const view = viewRef.current;
+    if (!view) return;
+    // Clamped: the file may have shrunk since the scan read it.
+    const lineNo = Math.min(pendingReveal.line + 1, view.state.doc.lines);
+    const pos = view.state.doc.line(lineNo).from;
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+    });
+    view.focus();
+    useEditorStore.getState().clearReveal();
+  }, [pendingReveal, activeTabPath, activeTab?.content]);
+
   // Document language keyed by the active tab's extension. For yaml docs the
   // live-preview plugin set stays OFF even in Live mode — it's a markdown
   // display layer (headings/tables/mermaid) with nothing to render in a YAML
