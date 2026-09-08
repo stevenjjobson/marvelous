@@ -12,6 +12,7 @@ import { tags as t } from '@lezer/highlight';
 import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, editorLanguageForPath, type EditorLanguage } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
+import { togglePalette } from '../../lib/palette';
 import { setActiveEditorView, clearActiveEditorView } from './editorViewRef';
 import { openFileByPath } from '../../lib/open-file';
 import { stripDfdLayers } from '../../lib/dfd';
@@ -933,6 +934,17 @@ function cycleGutterVisibility(view: EditorView): boolean {
 // is defensive — it keeps this binding winning even if a future extension claims Ctrl+L.
 const gutterToggleKeymap = Prec.highest(keymap.of([
   { key: 'Ctrl-l', run: cycleGutterVisibility, preventDefault: true },
+]));
+
+// Ctrl+K opens the file palette. Claimed HERE as well as on the window, and
+// this is the binding that matters: the window listener sits at the very end
+// of the bubble path, so anything inside the editor that takes the key has
+// already run its command by the time it fires — and preventDefault cannot
+// undo a document change. Measured: Ctrl+K was deleting to end of line even
+// with the window handler preventDefaulting it. Returning true ends CM's
+// dispatch for this key, whatever else had claimed it.
+const paletteKeymap = Prec.highest(keymap.of([
+  { key: 'Ctrl-k', run: () => { togglePalette(); return true; }, preventDefault: true },
 ]));
 
 const structureGutter = gutter({
@@ -2062,6 +2074,7 @@ export function buildMarkdownExtensions(
       codeFolding(),
       gutterVisibilityField,
       gutterToggleKeymap,
+      paletteKeymap,
     ];
   }
   if (language === 'yaml') {
@@ -2080,6 +2093,7 @@ export function buildMarkdownExtensions(
       codeFolding(),
       gutterVisibilityField,
       gutterToggleKeymap,
+      paletteKeymap,
     ];
   }
   return [
@@ -2101,6 +2115,7 @@ export function buildMarkdownExtensions(
     structureGutter,
     gutterVisibilityField,
     gutterToggleKeymap,
+    paletteKeymap,
     ...(readOnly ? [] : [wikilinkAutocomplete]),
     wikilinkHover,
   ];

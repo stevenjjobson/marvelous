@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, PanelLeftClose, PanelLeftOpen, Save as SaveIcon } from 'lucide-react';
+import { Keyboard, PanelLeftClose, PanelLeftOpen, Save as SaveIcon, Search } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
 import { zoomStep, zoomReset } from '../../lib/zoom';
+import { togglePalette } from '../../lib/palette';
 
 /** Human label for the status bar: language-data name for code files
  *  (e.g. "Rust", "Python"), the editor language otherwise. */
@@ -243,6 +244,20 @@ export function StatusBar() {
         <span className="truncate">{workspace ? workspace.name : 'No file open'}</span>
       )}
       <div className="flex-1" />
+      {/* The same argument the zoom readout makes below: a shortcut nobody can
+          see is a shortcut nobody finds. This one carries a second weight —
+          it is the whole feature's only other door, so the palette stays
+          reachable on a machine or layout where the key does not land. */}
+      {workspace && (
+        <button
+          onClick={togglePalette}
+          title="Find a file by name, or search inside every file — Ctrl+K"
+          className="h-full px-1.5 flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+        >
+          <Search size={11} />
+          Search
+        </button>
+      )}
       <GitBadge />
       {active && !active.viewerKind && active.dirty && (
         <button
