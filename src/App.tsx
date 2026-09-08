@@ -6,6 +6,7 @@ import { EditorTabs } from './components/editor/EditorTabs';
 import { FileTree } from './components/sidebar/FileTree';
 import { ExplorerTree } from './components/sidebar/ExplorerTree';
 import { AppDialog } from './components/shared/AppDialog';
+import { CommandPalette } from './components/shared/CommandPalette';
 import { LinkUpdateReview } from './components/shared/LinkUpdateReview';
 import { CloseGuard } from './components/shell/CloseGuard';
 import { Header } from './components/shell/Header';
@@ -117,6 +118,23 @@ export default function App() {
   // App-wide.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl+K: find a file by name. Unclaimed on this platform — CodeMirror's
+      // standardKeymap remaps its emacs bindings (Ctrl-k = deleteToLineEnd) to
+      // `mac:` only, and the app itself binds nothing but Ctrl+S / Ctrl+F /
+      // Ctrl+L. preventDefault regardless: WebView2 treats it as a browser
+      // shortcut. Deliberately NOT skipped inside text fields the way Ctrl+F
+      // is — Ctrl+F has native find-in-field behaviour worth preserving and
+      // Ctrl+K has none, so the toggle stays reachable from its own input.
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        if (e.repeat) return;
+        // Nothing to search without a workspace, and the palette would open
+        // onto an empty corpus with no way to fix it from there.
+        if (!useWorkspaceStore.getState().workspace) return;
+        const s = useAppStore.getState();
+        s.setPaletteOpen(!s.paletteOpen);
+        return;
+      }
       if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
         // Key auto-repeat from a held Ctrl+S must not open-then-confirm
@@ -215,6 +233,7 @@ export default function App() {
       <StatusBar />
       <CloseGuard />
       <AppDialog />
+      <CommandPalette />
       <LinkUpdateReview />
       {expandedDiagram && (
         <Suspense fallback={null}>

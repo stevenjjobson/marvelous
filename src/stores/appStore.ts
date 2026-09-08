@@ -27,6 +27,10 @@ interface AppState {
    *  preventDefaults everything (Alt+F4 spam mid-save must not destroy
    *  under a pending save/checkpoint). */
   closeGuardOpen: boolean;
+  /** Ctrl+K file palette. Deliberately NOT persisted, unlike the flags above
+   *  it — an app that reopened holding a search box is not resuming anything,
+   *  it is interrupting. */
+  paletteOpen: boolean;
   /** Diagram opened in the full-window expand overlay, or null. Carries the
    *  RESOLVED light/dark bucket rather than the app theme so the overlay keys
    *  the same render-cache entry the inline diagram is showing — a widget's SVG
@@ -45,6 +49,7 @@ interface AppState {
   toggleHeader: () => void;
   setMinimapMode: (v: number) => void;
   setCloseGuardOpen: (open: boolean) => void;
+  setPaletteOpen: (open: boolean) => void;
   setExpandedDiagram: (d: { code: string; mermaidTheme: 'default' | 'dark' } | null) => void;
 }
 
@@ -112,6 +117,7 @@ export const useAppStore = create<AppState>((set) => ({
     return localStorage.getItem('marvelous-minimap') === 'false' ? 0 : 1;
   })(),
   closeGuardOpen: false,
+  paletteOpen: false,
   expandedDiagram: null,
 
   setTheme: (theme) => {
@@ -158,6 +164,7 @@ export const useAppStore = create<AppState>((set) => ({
     set({ minimapMode: v });
   },
   setCloseGuardOpen: (open) => set({ closeGuardOpen: open }),
+  setPaletteOpen: (open) => set({ paletteOpen: open }),
   setExpandedDiagram: (d) => set({ expandedDiagram: d }),
 }));
 

@@ -55,6 +55,7 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[
   {
     title: 'Search',
     rows: [
+      { keys: ['Ctrl', 'K'], label: 'Find a file by name anywhere in the workspace' },
       { keys: ['Ctrl', 'F'], label: 'Find in document (opens the editor from preview)' },
       { keys: ['Enter'], label: 'Next match (in the search field)' },
       { keys: ['Shift', 'Enter'], label: 'Previous match' },
