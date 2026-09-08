@@ -2258,30 +2258,41 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       // literal: true because the scan was a plain substring match; without it
       // a term containing a backslash escape would be interpreted rather than
       // found, and the editor would disagree with the result that sent it here.
+      // Open the panel, then set the query A FRAME LATER.
+      //
+      // Measured: Ctrl+F produces ticks and this path did not, and the only
+      // structural difference left was WHEN the query is set. Ctrl+F sets it
+      // through the panel's own field, which necessarily happens after the
+      // panel has mounted; this set it in the same tick as the mount. The
+      // panel builds its query from its DOM field values (SearchPanel.commit)
+      // and tracks the last one it saw, so a query that lands while it is
+      // still assembling is a query it can overwrite from an empty input.
+      // Deferring costs one frame and removes the race rather than reasoning
+      // about who wins it.
+      const term = pendingReveal.query;
       openSearchPanel(view);
-      view.dispatch({
-        effects: setSearchQuery.of(
-          new SearchQuery({ search: pendingReveal.query, caseSensitive: false, literal: true }),
-        ),
-      });
-      // TEMPORARY DIAGNOSTIC — remove with the [tickdiag] logs in minimap.ts.
-      // Says whether the seed actually landed, which is the fork the tick
-      // report turns on: a query here and no ticks there is a rendering
-      // problem; no query here and the ticks were never the bug.
-      console.log('[tickdiag] seed', {
-        wanted: pendingReveal.query,
-        landed: getSearchQuery(view.state).search,
-        valid: getSearchQuery(view.state).valid,
-        panelOpen: searchPanelOpen(view.state),
-        line: pendingReveal.line,
+      requestAnimationFrame(() => {
+        if (!view.dom.isConnected) return;
+        view.dispatch({
+          effects: setSearchQuery.of(new SearchQuery({ search: term, caseSensitive: false, literal: true })),
+        });
+        // openSearchPanel focuses and selects its own field — right when you
+        // pressed Ctrl+F, wrong when you arrived by opening a result, where
+        // the document is what you came to read. F3 still steps matches.
+        view.focus();
+        // TEMPORARY DIAGNOSTIC — remove with the [tickdiag] logs in minimap.ts.
+        console.log('[tickdiag] seed', {
+          wanted: term,
+          landed: getSearchQuery(view.state).search,
+          valid: getSearchQuery(view.state).valid,
+          panelOpen: searchPanelOpen(view.state),
+          line: pendingReveal.line,
+        });
       });
       // openSearchPanel focuses and selects its own field — right when you
       // pressed Ctrl+F, wrong when you arrived by opening a result, where the
       // document is what you came to read. F3 still steps through matches from
       // here. Next frame, because the panel focuses itself as it mounts.
-      // isConnected-guarded, the same check the Ctrl+F steer uses: a tab
-      // closed within the frame would otherwise be focused on its way out.
-      requestAnimationFrame(() => { if (view.dom.isConnected) view.focus(); });
     } else {
       view.focus();
     }
