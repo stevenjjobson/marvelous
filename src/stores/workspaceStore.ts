@@ -84,6 +84,10 @@ interface WorkspaceState {
   toggleDir: (path: string) => void;
 
   setSidebarMode: (mode: SidebarMode) => void;
+  /** Home directory alone — one invoke, for the `~` collapse in path
+   *  displays. Separate from ensureHomeLoaded, which also probes every drive
+   *  and lists the home folder for the Explorer tree. */
+  loadHomeDir: () => Promise<void>;
   ensureHomeLoaded: () => Promise<void>;
   toggleExplorerDir: (path: string) => Promise<void>;
   /** Expand-only reveal: open every ancestor from the root down to dirPath. */
@@ -248,8 +252,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (mode === 'explorer') void get().ensureHomeLoaded();
   },
 
-  ensureHomeLoaded: async () => {
+  loadHomeDir: async () => {
     if (get().homeDir) return;
+    try {
+      set({ homeDir: await invoke<string>('get_home_dir') });
+    } catch (err) {
+      // Only the `~` path collapse depends on this; without it paths render
+      // absolute, which is correct, just longer.
+      console.error('Failed to resolve home directory:', err);
+    }
+  },
+
+  ensureHomeLoaded: async () => {
+    // Keyed on `drives`, NOT on homeDir: loadHomeDir sets homeDir at startup
+    // for the palette's path display, and a guard on that would leave the
+    // Explorer permanently empty — home listed as a root with no children and
+    // no drives beside it.
+    if (get().drives.length > 0) return;
     try {
       const [home, drives] = await Promise.all([
         invoke<string>('get_home_dir'),

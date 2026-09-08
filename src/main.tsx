@@ -36,6 +36,11 @@ void (async () => {
         cfg.pinned_workspaces.filter((p): p is string => typeof p === 'string'),
       );
     }
+    // Home directory up front, not on first Explorer visit. The Ctrl+K card
+    // collapses the workspace path to `~`, and a collapse that depends on
+    // whether you happened to open the sidebar renders the same folder two
+    // different ways in one session.
+    void useWorkspaceStore.getState().loadHomeDir();
     if (Array.isArray(cfg.recent_workspaces)) {
       useWorkspaceStore.getState().setRecentWorkspaces(
         cfg.recent_workspaces.filter((p): p is string => typeof p === 'string'),

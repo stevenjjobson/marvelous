@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { FileText, Search, X } from 'lucide-react';
+import { FileText, Folder, GitBranch, Library, Search, X } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
-import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { useWorkspaceStore, temporaryWorkspaces } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
 import { useFuzzySearch } from '../../hooks/useFuzzySearch';
 import { flattenTree } from '../../lib/file-index';
 import { openFileAtLine } from '../../lib/reveal';
+import { basename, collapseHome, normalizePath, samePath } from '../../lib/path';
+import type { GitStatus, WorkspaceInfo } from '../../lib/types';
 
 /** Mirrors of the Rust types in src-tauri/src/commands/search_commands.rs. */
 interface ContentMatch {
@@ -43,20 +45,32 @@ const NAME_KEYS = [
 // are better off typing another character than scrolling.
 const MAX_NAME_RESULTS = 50;
 
+// Ctrl+1..9 only. Ten would need two keystrokes for the last one, which is
+// slower than pressing ↓ once.
+const MAX_NUMBERED = 9;
+
+// The corpus is refreshed when the palette opens, but Ctrl+K → Esc → Ctrl+K
+// should not re-walk a large vault three times. Throttled HERE rather than
+// inside refreshTree, which file operations also call and genuinely need
+// unthrottled.
+const REFRESH_THROTTLE_MS = 2000;
+let lastCorpusRefresh = 0;
+
 type Row =
+  | { kind: 'look'; key: string; path: string; name: string; summary: string; status: GitStatus | null | undefined; vault: boolean; index: number }
   | { kind: 'file'; key: string; path: string; name: string; dir: string }
   | { kind: 'action'; key: string }
   | { kind: 'head'; key: string; path: string; title: string; count: number; more: boolean }
   | { kind: 'hit'; key: string; path: string; line: number; col: number; len: number; text: string };
 
 /**
- * Ctrl+K — find a file by name, or scan the workspace for text inside files.
+ * Ctrl+K — where am I, where else can I go, and find me a thing.
  *
- * The two halves share one surface but not one cost, and the palette says so
- * rather than hiding it: names filter live off a corpus already in memory,
- * while contents need a walk that reads every file, so that one waits behind
- * an action row you have to choose. Enter therefore always means "activate
- * what is selected" — there is no second shortcut and no hidden mode.
+ * With an empty query this is a SCOPE PICKER: the folder you are in, and the
+ * other folders you could be in, reachable by Ctrl+1..9 before you have typed
+ * anything. The moment you type it becomes the file finder and all of that
+ * disappears — so there is no mode to be in, and ↵ keeps one meaning
+ * throughout: activate what is selected.
  *
  * Layered at z-150: above the context menu, below AppDialog and
  * LinkUpdateReview. This is navigation, not a decision, so anything that DOES
@@ -69,12 +83,50 @@ export function CommandPalette() {
   return open ? <Palette /> : null;
 }
 
+/** The card's identity line: what git makes of this folder. */
+function branchChip(git: GitStatus): string {
+  const where = `${git.branch}${git.is_worktree ? ' (worktree)' : ''}`;
+  return `${where} · ${git.is_clean ? 'clean' : `${git.uncommitted_count} uncommitted`}`;
+}
+
+/** Where this folder sits — the question "am I where I think I am", answered
+ *  in the terms that distinguish a repo root from a folder buried in one. */
+function positionLine(ws: WorkspaceInfo): string {
+  if (!ws.git) return 'folder';
+  const root = normalizePath(ws.git.repo_root);
+  const here = normalizePath(ws.path);
+  if (samePath(root, here)) return 'repository root';
+  return `in ${basename(root)} · ${here.slice(root.length + 1)}`;
+}
+
+/** One look-in row's right-hand summary, in the bar's own vocabulary. */
+function lookSummary(status: GitStatus | null | undefined, vault: boolean, temporary: boolean): string {
+  const parts: string[] = [];
+  if (temporary) parts.push('temporary');
+  if (vault) parts.push('vault');
+  if (status) {
+    parts.push(`${status.branch}${status.is_worktree ? ' (worktree)' : ''}`);
+    parts.push(status.is_clean ? 'clean' : `${status.uncommitted_count} uncommitted`);
+  } else {
+    parts.push('not tracked');
+  }
+  return parts.join(' · ');
+}
+
 function Palette() {
   const tree = useWorkspaceStore((s) => s.tree);
   const workspace = useWorkspaceStore((s) => s.workspace);
+  const homeDir = useWorkspaceStore((s) => s.homeDir);
+  const pins = useWorkspaceStore((s) => s.pinnedWorkspaces);
+  const rawTemps = useWorkspaceStore((s) => s.tempWorkspaces);
+  const pinStatuses = useWorkspaceStore((s) => s.pinStatuses);
+  const pinVaults = useWorkspaceStore((s) => s.pinVaults);
   const { openFileInEditor } = useFileOperations();
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState(0);
+  // -1 means nothing chosen yet, which is the landing state's whole point:
+  // Ctrl+K then ↵ as muscle memory must not activate row 1 and silently
+  // switch workspace.
+  const [selected, setSelected] = useState(-1);
   const [content, setContent] = useState<SearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +145,11 @@ function Palette() {
     // watcher covers open tabs only (roadmap item 5). Refreshing on open is
     // the cheapest honest answer: the corpus we already have renders
     // immediately and is replaced the moment this walk lands.
-    void useWorkspaceStore.getState().refreshTree();
+    const now = Date.now();
+    if (now - lastCorpusRefresh > REFRESH_THROTTLE_MS) {
+      lastCorpusRefresh = now;
+      void useWorkspaceStore.getState().refreshTree();
+    }
   }, []);
 
   // Escape on the window rather than the container: the input is autofocused,
@@ -116,9 +172,45 @@ function Palette() {
   const names = useFuzzySearch(entries, query, { keys: NAME_KEYS }).slice(0, MAX_NAME_RESULTS);
   const searchable = query.trim().length > 0;
 
+  // Everywhere else you could be: the bar's own chips, minus the one you are
+  // standing on. Derived outside the selector — see WorkspacePins for why a
+  // fresh array from a zustand selector is a render loop.
+  const looks = useMemo(() => {
+    const temps = temporaryWorkspaces({ pinnedWorkspaces: pins, tempWorkspaces: rawTemps });
+    const here = workspace?.path ?? '';
+    // NOT truncated to the nine that get a number: a tenth workspace would
+    // vanish from the list rather than merely lose its shortcut. Numbering
+    // stops at nine; reachability does not.
+    return [...pins, ...temps]
+      .filter((p) => !samePath(p, here))
+      .map((path, i) => ({
+        path,
+        name: basename(path),
+        status: pinStatuses[path],
+        vault: !!pinVaults[path],
+        temporary: temps.some((t) => samePath(t, path)),
+        index: i,
+      }));
+  }, [pins, rawTemps, workspace, pinStatuses, pinVaults]);
+
   const rows = useMemo<Row[]>(() => {
+    // Landing state: the scope picker, and nothing else. A file list here
+    // would be an arbitrary 50 of them — too long to scan, too short to
+    // browse, and not an answer to any question you have on opening.
+    if (!searchable) {
+      return looks.map((l) => ({
+        kind: 'look',
+        key: `w:${l.path}`,
+        path: l.path,
+        name: l.name,
+        summary: lookSummary(l.status, l.vault, l.temporary),
+        status: l.status,
+        vault: l.vault,
+        index: l.index,
+      }));
+    }
     const out: Row[] = names.map((n) => ({ kind: 'file', key: `f:${n.path}`, ...n }));
-    if (searchable) out.push({ kind: 'action', key: 'action' });
+    out.push({ kind: 'action', key: 'action' });
     for (const f of content?.files ?? []) {
       out.push({
         kind: 'head',
@@ -133,14 +225,15 @@ function Palette() {
       }
     }
     return out;
-  }, [names, searchable, content]);
+  }, [names, searchable, content, looks]);
 
   // A file header is a label, not a destination — the line under it is.
   const isTarget = (r: Row | undefined) => !!r && r.kind !== 'head';
-  // The tree refresh landing mid-type can shorten the list under a selection
-  // that was valid a moment ago, so the index is clamped at the point of use
-  // rather than trusted.
-  const sel = isTarget(rows[selected]) ? selected : rows.findIndex(isTarget);
+  // Negative stays negative: that is "nothing selected", not "clamp me to the
+  // first row". The tree refresh landing mid-type can otherwise shorten the
+  // list under a selection that was valid a moment ago, so a positive index
+  // is still clamped at the point of use rather than trusted.
+  const sel = selected < 0 ? -1 : isTarget(rows[selected]) ? selected : rows.findIndex(isTarget);
 
   // Results for the previous query would be a lie about this one. Bumping the
   // request id ORPHANS a scan that is still walking: the generation guard on
@@ -149,7 +242,9 @@ function Palette() {
   // which would otherwise land old results under a new query.
   useEffect(() => {
     requestRef.current += 1;
-    setSelected(0);
+    // Typing selects the first match, as it always has. Clearing back to
+    // empty returns to the landing state's deliberate no-selection.
+    setSelected(query.trim().length > 0 ? 0 : -1);
     setContent(null);
     setSearching(false);
     setError(null);
@@ -191,6 +286,18 @@ function Palette() {
     }
   };
 
+  /** Go there and STAY OPEN: the card re-renders, the corpus repoints, and
+   *  you type. One gesture to choose where, then the search. */
+  const lookIn = (path: string) => {
+    // Back to no selection: the list you are looking at is about to describe a
+    // different place, and carrying a highlight across would leave it sitting
+    // on whichever folder happened to take that row.
+    setSelected(-1);
+    void useWorkspaceStore.getState().openWorkspaceAndRemember(path).catch((err) => {
+      setError(`Could not open ${basename(path)} — ${err}`);
+    });
+  };
+
   const activate = (row: Row) => {
     if (row.kind === 'file') {
       void openFileInEditor(row.path);
@@ -200,10 +307,14 @@ function Palette() {
       close();
     } else if (row.kind === 'action') {
       void runContentSearch();
+    } else if (row.kind === 'look') {
+      lookIn(row.path);
     }
   };
 
-  /** Next selectable row in `dir`, skipping the file headers. */
+  /** Next selectable row in `dir`, skipping the file headers. From -1 an
+   *  ArrowDown lands on the first row, which is how the landing state is
+   *  entered without ever auto-selecting anything. */
   const step = (dir: 1 | -1) => {
     for (let i = sel + dir; i >= 0 && i < rows.length; i += dir) {
       if (isTarget(rows[i])) {
@@ -214,17 +325,31 @@ function Palette() {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Ctrl+1..9 picks a look-in row without arrowing to it — the whole point
+    // of showing the options before you type. preventDefault regardless:
+    // WebView2 treats these as tab accelerators. No Prec.highest fight here,
+    // unlike Ctrl+K — the palette's own input holds focus while it is open,
+    // so CodeMirror's keymap is not in the dispatch path at all.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      const target = rows[Number(e.key) - 1];
+      if (target?.kind === 'look') activate(target);
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       step(1);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       step(-1);
-    } else if (e.key === 'Enter' && rows[sel]) {
+    } else if (e.key === 'Enter' && sel >= 0 && rows[sel]) {
       e.preventDefault();
       activate(rows[sel]);
     }
   };
+
+  const fileCount = `${entries.length.toLocaleString()} ${entries.length === 1 ? 'file' : 'files'}`;
+  const hereIsVault = !!Object.entries(pinVaults).find(([p, v]) => v && samePath(p, workspace?.path ?? ''));
 
   return (
     <div
@@ -242,7 +367,7 @@ function Palette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             spellCheck={false}
-            placeholder="Find a file by name, or search inside files…"
+            placeholder="Just start typing…"
             className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
           />
           {query && (
@@ -256,11 +381,43 @@ function Palette() {
           )}
         </div>
 
+        {/* Identity card — display only, never in the selection cycle. Every
+            value here is already in the store, so it costs no I/O; the actions
+            a folder affords live in the bar's context menu, where they already
+            work the same way everywhere else. */}
+        {!searchable && workspace && (
+          <div className="px-4 py-2.5 flex flex-col gap-0.5 border-b border-[var(--color-border)]">
+            <div className="flex items-baseline gap-2">
+              {hereIsVault && <Library size={12} className="shrink-0 self-center text-[var(--color-text-secondary)]" />}
+              <span className="text-[13px] font-medium text-[var(--color-text-primary)] truncate">
+                {workspace.name}
+              </span>
+              {workspace.git && (
+                <span className={`ml-auto shrink-0 text-[10px] ${workspace.git.is_clean ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]'}`}>
+                  {branchChip(workspace.git)}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] text-[var(--color-text-muted)] truncate" title={workspace.path}>
+              {collapseHome(workspace.path, homeDir)}
+            </span>
+            <div className="flex items-baseline gap-2 text-[10px] text-[var(--color-text-secondary)]">
+              <span className="truncate">{positionLine(workspace)}</span>
+              <span className="ml-auto shrink-0 text-[var(--color-text-muted)]">{fileCount}</span>
+            </div>
+          </div>
+        )}
+
         <div ref={listRef} className="flex-1 overflow-y-auto">
+          {!searchable && rows.length > 0 && (
+            <span className="block px-4 pt-2 pb-1 text-[9px] uppercase tracking-wider text-[var(--color-text-muted)] font-medium">
+              Look in
+            </span>
+          )}
           {/* Said even when the action row is present: otherwise a query that
               matches no filename shows only "Search contents", which reads as
               a menu rather than as an answer to what was asked. */}
-          {names.length === 0 && (
+          {searchable && names.length === 0 && (
             <p className="px-4 py-4 text-center text-[11px] italic text-[var(--color-text-muted)]">
               {entries.length === 0
                 ? 'Nothing to search — this workspace has no files the tree can show.'
@@ -268,87 +425,120 @@ function Palette() {
             </p>
           )}
           {rows.map((row, i) => {
-              if (row.kind === 'head') {
-                return (
-                  <div
-                    key={row.key}
-                    title={row.path}
-                    className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]"
-                  >
-                    <FileText size={11} className="shrink-0" />
-                    <span className="truncate normal-case tracking-normal text-[11px] text-[var(--color-text-secondary)]">
-                      {row.title}
-                    </span>
-                    <span className="ml-auto shrink-0">
-                      {row.count}
-                      {row.more ? '+' : ''}
-                    </span>
-                  </div>
-                );
-              }
+            if (row.kind === 'head') {
+              return (
+                <div
+                  key={row.key}
+                  title={row.path}
+                  className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]"
+                >
+                  <FileText size={11} className="shrink-0" />
+                  <span className="truncate normal-case tracking-normal text-[11px] text-[var(--color-text-secondary)]">
+                    {row.title}
+                  </span>
+                  <span className="ml-auto shrink-0">
+                    {row.count}
+                    {row.more ? '+' : ''}
+                  </span>
+                </div>
+              );
+            }
 
-              const active = i === sel;
-              const base = `w-full flex items-center gap-2.5 px-4 text-left cursor-pointer transition-colors
-                ${active ? 'bg-[var(--color-accent-muted)]' : 'hover:bg-[var(--color-bg-hover)]'}`;
+            const active = i === sel;
+            const base = `w-full flex items-center gap-2.5 px-4 text-left cursor-pointer transition-colors
+              ${active ? 'bg-[var(--color-accent-muted)]' : 'hover:bg-[var(--color-bg-hover)]'}`;
 
-              if (row.kind === 'action') {
-                return (
-                  <button key={row.key} data-row={i} onClick={() => activate(row)} className={`${base} py-2 border-t border-[var(--color-border)]`}>
-                    <Search size={13} className="shrink-0 text-[var(--color-accent)]" />
-                    <span className="text-[12px] text-[var(--color-text-secondary)] truncate">
-                      {searching ? (
-                        <>Searching file contents…</>
-                      ) : (
-                        <>Search contents for <span className="text-[var(--color-text-primary)]">{query}</span></>
-                      )}
+            if (row.kind === 'look') {
+              const Glyph = row.vault ? Library : row.status ? GitBranch : Folder;
+              const tone = !row.status
+                ? 'text-[var(--color-text-secondary)]'
+                : row.status.is_clean
+                  ? 'text-[var(--color-success)]'
+                  : 'text-[var(--color-warning)]';
+              return (
+                <button key={row.key} data-row={i} onClick={() => activate(row)} title={row.path} className={`${base} py-1.5`}>
+                  {row.index < MAX_NUMBERED ? (
+                    <span className="shrink-0 w-4 text-[10px] tabular-nums text-[var(--color-text-muted)]">
+                      {row.index + 1}
                     </span>
-                  </button>
-                );
-              }
+                  ) : (
+                    <span className="shrink-0 w-4" />
+                  )}
+                  <Glyph size={13} className={`shrink-0 ${tone}`} />
+                  <span className="text-[12px] text-[var(--color-text-primary)] truncate">{row.name}</span>
+                  <span className="ml-auto min-w-0 shrink pl-3 text-[10px] text-[var(--color-text-muted)] truncate">
+                    {row.summary}
+                  </span>
+                </button>
+              );
+            }
 
-              if (row.kind === 'hit') {
-                return (
-                  <button
-                    key={row.key}
-                    data-row={i}
-                    onClick={() => activate(row)}
-                    title={`${row.path}:${row.line + 1}`}
-                    className={`${base} py-1`}
-                  >
-                    <span className="shrink-0 w-9 text-right text-[10px] tabular-nums text-[var(--color-text-muted)]">
-                      {row.line + 1}
-                    </span>
-                    <span className="min-w-0 truncate font-mono text-[11px] text-[var(--color-text-secondary)]">
-                      <Marked text={row.text} col={row.col} len={row.len} />
-                    </span>
-                  </button>
-                );
-              }
+            if (row.kind === 'action') {
+              return (
+                <button key={row.key} data-row={i} onClick={() => activate(row)} className={`${base} py-2 border-t border-[var(--color-border)]`}>
+                  <Search size={13} className="shrink-0 text-[var(--color-accent)]" />
+                  <span className="text-[12px] text-[var(--color-text-secondary)] truncate">
+                    {searching ? (
+                      <>Searching file contents…</>
+                    ) : (
+                      <>Search contents for <span className="text-[var(--color-text-primary)]">{query}</span></>
+                    )}
+                  </span>
+                </button>
+              );
+            }
 
+            if (row.kind === 'hit') {
               return (
                 <button
                   key={row.key}
                   data-row={i}
                   onClick={() => activate(row)}
-                  title={row.path}
-                  className={`${base} py-1.5`}
+                  title={`${row.path}:${row.line + 1}`}
+                  className={`${base} py-1`}
                 >
-                  <FileText size={13} className="shrink-0 text-[var(--color-text-muted)]" />
-                  <span className="text-[12px] text-[var(--color-text-primary)] truncate">{row.name}</span>
-                  {row.dir && (
-                    <span className="ml-auto min-w-0 shrink pl-3 text-[10px] text-[var(--color-text-muted)] truncate">
-                      {row.dir}
-                    </span>
-                  )}
+                  <span className="shrink-0 w-9 text-right text-[10px] tabular-nums text-[var(--color-text-muted)]">
+                    {row.line + 1}
+                  </span>
+                  <span className="min-w-0 truncate font-mono text-[11px] text-[var(--color-text-secondary)]">
+                    <Marked text={row.text} col={row.col} len={row.len} />
+                  </span>
                 </button>
               );
+            }
+
+            return (
+              <button
+                key={row.key}
+                data-row={i}
+                onClick={() => activate(row)}
+                title={row.path}
+                className={`${base} py-1.5`}
+              >
+                <FileText size={13} className="shrink-0 text-[var(--color-text-muted)]" />
+                <span className="text-[12px] text-[var(--color-text-primary)] truncate">{row.name}</span>
+                {row.dir && (
+                  <span className="ml-auto min-w-0 shrink pl-3 text-[10px] text-[var(--color-text-muted)] truncate">
+                    {row.dir}
+                  </span>
+                )}
+              </button>
+            );
           })}
         </div>
 
         <div className="flex items-center justify-between gap-3 px-4 py-2 text-[10px] text-[var(--color-text-muted)] bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)]">
           <span className="flex items-center gap-3 shrink-0">
+            {!searchable && rows.length > 0 && (
+              <span>Ctrl+1{rows.length > 1 ? `–${Math.min(rows.length, MAX_NUMBERED)}` : ''} Look in</span>
+            )}
             <span>↑↓ Navigate</span>
-            <span>↵ {rows[sel]?.kind === 'action' ? 'Search' : 'Open'}</span>
+            {/* Omitted entirely when nothing is selected: on the landing state
+                Enter really does nothing, and a hint that promises otherwise
+                is worse than no hint. */}
+            {sel >= 0 && (
+              <span>↵ {rows[sel]?.kind === 'action' ? 'Search' : rows[sel]?.kind === 'look' ? 'Look in' : 'Open'}</span>
+            )}
             <span>Esc Close</span>
           </span>
           <span className="truncate text-right">
@@ -363,9 +553,9 @@ function Palette() {
                   <span className="text-[var(--color-warning)]"> · capped</span>
                 )}
               </>
-            ) : (
-              <>{entries.length} {entries.length === 1 ? 'file' : 'files'}</>
-            )}
+            ) : searchable ? (
+              <>{fileCount}</>
+            ) : null}
           </span>
         </div>
       </div>
