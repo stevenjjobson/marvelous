@@ -57,6 +57,9 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: string }[
     title: 'Search',
     rows: [
       { keys: ['Ctrl', 'K'], label: 'Find a file by name, or search inside every file' },
+      { keys: ['Ctrl', '1-9'], label: 'Switch to another workspace (before you type)' },
+      { keys: ['Ctrl', 'C'], label: 'Copy the highlighted result — its name, or the matching line' },
+      { keys: ['Alt', 'C'], label: 'Copy the highlighted result’s full path' },
       { keys: ['Ctrl', 'F'], label: 'Find in document (opens the editor from preview)' },
       { keys: ['Enter'], label: 'Next match (in the search field)' },
       { keys: ['Shift', 'Enter'], label: 'Previous match' },
@@ -255,7 +258,12 @@ export function StatusBar() {
           className="h-full px-1.5 flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
         >
           <Search size={11} />
-          Search
+          {/* The key, not the word. "Search" named a thing you already knew
+              you wanted; the shortcut is the part you cannot guess, and this
+              is the only place it is on screen without opening a popover. */}
+          <kbd className="px-1 py-[1px] text-[9px] font-mono rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)]">
+            ⌃K
+          </kbd>
         </button>
       )}
       <GitBadge />

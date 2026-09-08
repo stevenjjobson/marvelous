@@ -99,6 +99,26 @@ function positionLine(ws: WorkspaceInfo): string {
   return `in ${basename(root)} · ${here.slice(root.length + 1)}`;
 }
 
+/** What the highlighted row IS. A hit's text is the WINDOW the scan returned,
+ *  not necessarily the whole line, so the ellipses it may carry are stripped —
+ *  they are a display artifact and would paste as one. */
+function rowText(row: Row | undefined): string | null {
+  if (!row) return null;
+  if (row.kind === 'file' || row.kind === 'look') return row.name;
+  if (row.kind === 'hit') return row.text.replace(/^…|…$/g, '').trim();
+  return null;
+}
+
+/** Where the highlighted row LIVES. A hit carries its line, because
+ *  `path:line` is the addressable form — the same one the row's tooltip
+ *  already shows, and what a terminal or a message wants. */
+function rowPath(row: Row | undefined): string | null {
+  if (!row) return null;
+  if (row.kind === 'file' || row.kind === 'look') return row.path;
+  if (row.kind === 'hit') return `${row.path}:${row.line + 1}`;
+  return null;
+}
+
 /** One look-in row's right-hand summary, in the bar's own vocabulary. */
 function lookSummary(status: GitStatus | null | undefined, vault: boolean, temporary: boolean): string {
   const parts: string[] = [];
@@ -130,6 +150,10 @@ function Palette() {
   const [content, setContent] = useState<SearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Copying is silent by nature — the confirmation is the only evidence it
+  // happened at all.
+  const [flash, setFlash] = useState<string | null>(null);
+  const flashTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   // Identifies the in-flight scan. A response whose id is no longer current
@@ -138,6 +162,13 @@ function Palette() {
   const requestRef = useRef(0);
 
   const close = () => useAppStore.getState().setPaletteOpen(false);
+
+  const say = (message: string) => {
+    setFlash(message);
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(null), 1500);
+  };
+  useEffect(() => () => { if (flashTimer.current) window.clearTimeout(flashTimer.current); }, []);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -334,6 +365,31 @@ function Palette() {
       e.preventDefault();
       const target = rows[Number(e.key) - 1];
       if (target?.kind === 'look') activate(target);
+      return;
+    }
+    // Take what is highlighted without opening it. Ctrl+C for the thing,
+    // Alt+C for where it lives.
+    //
+    // Alt+C rather than Ctrl+Shift+C for the path: this app builds with
+    // Tauri's `devtools` feature, and Ctrl+Shift+C is Chromium's
+    // inspect-element accelerator — a browser-shell binding that
+    // preventDefault cannot reach from inside the page.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+      // Native copy wins when text is selected in the query field: you meant
+      // the characters you highlighted, not the row underneath them.
+      const el = inputRef.current;
+      if (el && el.selectionStart !== el.selectionEnd) return;
+      const text = rowText(rows[sel]);
+      if (!text) return;
+      e.preventDefault();
+      void navigator.clipboard.writeText(text).then(() => say('Copied'));
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+      const path = rowPath(rows[sel]);
+      if (!path) return;
+      e.preventDefault();
+      void navigator.clipboard.writeText(path).then(() => say('Copied path'));
       return;
     }
     if (e.key === 'ArrowDown') {
@@ -539,10 +595,16 @@ function Palette() {
             {sel >= 0 && (
               <span>↵ {rows[sel]?.kind === 'action' ? 'Search' : rows[sel]?.kind === 'look' ? 'Look in' : 'Open'}</span>
             )}
+            {/* Both hidden unless they would do something — the action row has
+                neither a name nor a path, so it offers neither. */}
+            {rowText(rows[sel]) && <span>Ctrl+C Copy</span>}
+            {rowPath(rows[sel]) && <span>Alt+C Copy path</span>}
             <span>Esc Close</span>
           </span>
           <span className="truncate text-right">
-            {error ? (
+            {flash ? (
+              <span className="text-[var(--color-success)]">{flash}</span>
+            ) : error ? (
               <span className="text-[var(--color-error)]">{error}</span>
             ) : content ? (
               <>
