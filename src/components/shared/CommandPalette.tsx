@@ -57,6 +57,16 @@ const MAX_NAME_RESULTS = 50;
 // slower than pressing ↓ once.
 const MAX_NUMBERED = 9;
 
+// Fixed column widths, so the list reads DOWN as well as across. Right-aligned
+// numbers that each start wherever the text before them happened to end are
+// four separate facts; in a column they are one comparison. Sized for the
+// widest realistic value ("123.4k lines", "~123.4k tokens") rather than the
+// common one, because a column that reflows when one row is large is not a
+// column.
+const COL_DIR = 'w-[176px] shrink-0 truncate';
+const COL_LINES = 'w-[74px] shrink-0 text-right tabular-nums';
+const COL_TOKENS = 'w-[92px] shrink-0 text-right tabular-nums';
+
 // The corpus is refreshed when the palette opens, but Ctrl+K → Esc → Ctrl+K
 // should not re-walk a large vault three times. Throttled HERE rather than
 // inside refreshTree, which file operations also call and genuinely need
@@ -386,11 +396,13 @@ function Palette() {
     return () => { live = false; window.clearTimeout(timer); };
   }, [rows]);
 
-  /** "412 lines · ~1.2k tokens", or nothing at all when the file could not be
-   *  counted. Never a zero — that would read as a fact. */
-  const sizeOf = (path: string): string | null => {
+  /** The two size numbers as SEPARATE cells, so they can be given fixed
+   *  columns and read down the list rather than across one row. Null when the
+   *  file could not be counted — never a zero, which would read as a fact. */
+  const sizeOf = (path: string): { lines: string; tokens: string } | null => {
     const s = statsRef.current.get(path);
-    return s ? `${compactCount(s.lines)} lines · ~${compactCount(s.tokens)} tokens` : null;
+    if (!s) return null;
+    return { lines: `${compactCount(s.lines)} lines`, tokens: `~${compactCount(s.tokens)} tokens` };
   };
 
   const runContentSearch = async () => {
@@ -537,7 +549,7 @@ function Palette() {
         // Wider and taller than it was: the rows now carry a size column as
         // well as a folder, and the footer's key caps need room the old width
         // was taking from the scan stats.
-        className="w-[760px] max-w-[92vw] max-h-[72vh] flex flex-col overflow-hidden bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-lg)] shadow-2xl"
+        className="w-[820px] max-w-[92vw] max-h-[72vh] flex flex-col overflow-hidden bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-lg)] shadow-2xl"
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--color-border)]">
@@ -606,25 +618,28 @@ function Palette() {
           )}
           {rows.map((row, i) => {
             if (row.kind === 'head') {
+              const headSize = sizeOf(row.path);
+              const plural = row.count === 1 && !row.more ? 'match' : 'matches';
               return (
                 <div
                   key={row.key}
                   title={row.path}
-                  className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]"
+                  className="flex items-center gap-2.5 px-4 pt-2.5 pb-1 text-[10px] normal-case tracking-normal text-[var(--color-text-muted)]"
                 >
                   <FileText size={11} className="shrink-0" />
-                  <span className="truncate normal-case tracking-normal text-[11px] text-[var(--color-text-secondary)]">
+                  <span className="flex-1 min-w-0 truncate text-[11px] text-[var(--color-text-secondary)]">
                     {row.title}
                   </span>
-                  {sizeOf(row.path) && (
-                    <span className="shrink-0 normal-case tracking-normal tabular-nums">
-                      {sizeOf(row.path)}
-                    </span>
-                  )}
-                  <span className="ml-auto shrink-0" title="matches in this file">
+                  {/* The match count takes the folder column's slot so the two
+                      size columns stay where the file rows above put them —
+                      one grid down the whole list, not two that nearly line
+                      up. */}
+                  <span className={COL_DIR}>
                     {row.count}
-                    {row.more ? '+' : ''}
+                    {row.more ? '+' : ''} {plural}
                   </span>
+                  <span className={COL_LINES}>{headSize?.lines}</span>
+                  <span className={COL_TOKENS}>{headSize?.tokens}</span>
                 </div>
               );
             }
@@ -702,13 +717,13 @@ function Palette() {
                 className={`${base} py-1.5`}
               >
                 <FileText size={13} className="shrink-0 text-[var(--color-text-muted)]" />
-                <span className="text-[12px] text-[var(--color-text-primary)] truncate">{row.name}</span>
-                {/* Folder yields, size does not: the folder is context you can
-                    infer from the name, the size is the number you came for. */}
-                <span className="ml-auto flex items-baseline gap-3 min-w-0 pl-3 text-[10px] text-[var(--color-text-muted)]">
-                  {row.dir && <span className="truncate">{row.dir}</span>}
-                  {size && <span className="shrink-0 tabular-nums">{size}</span>}
-                </span>
+                {/* The name takes whatever the columns leave. Everything to
+                    its right is fixed, so a long filename shortens itself
+                    rather than shoving the numbers out of line. */}
+                <span className="flex-1 min-w-0 text-[12px] text-[var(--color-text-primary)] truncate">{row.name}</span>
+                <span className={`${COL_DIR} text-[10px] text-[var(--color-text-muted)]`}>{row.dir}</span>
+                <span className={`${COL_LINES} text-[10px] text-[var(--color-text-muted)]`}>{size?.lines}</span>
+                <span className={`${COL_TOKENS} text-[10px] text-[var(--color-text-muted)]`}>{size?.tokens}</span>
               </button>
             );
           })}
