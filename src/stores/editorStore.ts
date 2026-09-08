@@ -97,6 +97,12 @@ interface EditorState {
    *  rather than the store clearing it, so a preview-mode tab never shows a
    *  caret that belongs to something else. */
   cursor: { line: number; col: number; selected: number } | null;
+  /** Matches for the live in-document search, or null when no search is
+   *  running. Written by MarkdownEditor's tracker from CodeMirror's OWN search
+   *  state — the same source as the minimap ticks and the in-document
+   *  highlights, so a reader cannot be shown a count that disagrees with the
+   *  marks it is counting. `capped` means the walk stopped early. */
+  searchMatches: { count: number; capped: boolean } | null;
   compareState: CompareState | null;
   /** Pre-transfer snapshots, keyed by tab path. Written on the FIRST
    *  hunk-apply of a compare session (slot existence IS the first-apply
@@ -141,6 +147,7 @@ interface EditorState {
   setOutlineOpen: (open: boolean) => void;
   setEditorTopLine: (line: number) => void;
   setCursor: (cursor: { line: number; col: number; selected: number } | null) => void;
+  setSearchMatches: (matches: { count: number; capped: boolean } | null) => void;
   setCompareState: (state: CompareState | null) => void;
   clearCompare: () => void;
   /** Re-point an open tab after its file was renamed or moved. */
@@ -192,6 +199,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   outlineOpen: false,
   editorTopLine: 0,
   cursor: null,
+  searchMatches: null,
   compareState: null,
   preTransferSnapshots: {},
   savePanelOpen: false,
@@ -367,6 +375,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setOutlineOpen: (open) => set({ outlineOpen: open }),
   setEditorTopLine: (line) => set({ editorTopLine: line }),
   setCursor: (cursor) => set({ cursor }),
+  setSearchMatches: (matches) => set({ searchMatches: matches }),
   setCompareState: (state) => set({ compareState: state }),
   // Closing the compare session ends the restore affordance's lifetime —
   // the snapshot goes with it (v1 undo ruling: scoped to the session).

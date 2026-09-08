@@ -149,6 +149,7 @@ export function StatusBar() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const setSavePanelOpen = useEditorStore((s) => s.setSavePanelOpen);
   const cursor = useEditorStore((s) => s.cursor);
+  const searchMatches = useEditorStore((s) => s.searchMatches);
   const editorMode = useEditorStore((s) => s.editorMode);
   const lastSearch = useAppStore((s) => s.lastSearch);
   // A query of nothing but spaces is a legitimate search but not a legible
@@ -234,6 +235,18 @@ export function StatusBar() {
               <span className="shrink-0" title="Estimated — Marvelous ships no tokenizer, so this approximates rather than counts">
                 ~{compact(tokenEstimate)} tokens
               </span>
+              {/* Only while a search is actually running. Wears the same
+                  warning tone as the minimap's ticks, so the number and the
+                  marks it counts read as one thing. */}
+              {searchMatches && (
+                <span
+                  className="shrink-0 text-[var(--color-warning)]"
+                  title="Matches for the current search, in this document"
+                >
+                  {compact(searchMatches.count)}{searchMatches.capped ? '+' : ''}{' '}
+                  {searchMatches.count === 1 && !searchMatches.capped ? 'match' : 'matches'}
+                </span>
+              )}
             </>
           )}
         </>

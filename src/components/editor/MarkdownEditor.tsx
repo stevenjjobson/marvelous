@@ -5,7 +5,7 @@ import { yaml } from '@codemirror/lang-yaml';
 import { EditorView, Decoration, type DecorationSet, WidgetType, hoverTooltip, gutter, GutterMarker, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { search, SearchQuery, setSearchQuery, openSearchPanel } from '@codemirror/search';
+import { search, SearchQuery, setSearchQuery, openSearchPanel, searchPanelOpen, getSearchQuery } from '@codemirror/search';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree, foldable, foldedRanges, foldEffect, unfoldEffect, codeFolding } from '@codemirror/language';
 import { layoutMinimap, layoutFactsEffect, MINIMAP_MODES, type MinimapMode } from './minimap';
 import { tags as t } from '@lezer/highlight';
@@ -775,6 +775,57 @@ const cursorTracker = EditorView.updateListener.of((u) => {
   if (!cur || cur.line !== next.line || cur.col !== next.col || cur.selected !== next.selected) {
     s.setCursor(next);
   }
+});
+
+// How many matches the live search has in THIS document — read from
+// CodeMirror's own search state, the same source the minimap ticks and the
+// in-document highlights come from, so the three cannot disagree about what
+// counts as a match.
+//
+// Gated on the panel being open, like the minimap's tick channel and for the
+// same reason: getSearchQuery falls back to a selection-derived query when the
+// field is absent, and counting THAT would put a number on the status bar for
+// a search nobody ran.
+const SEARCH_COUNT_CAP = 5000;
+
+function countSearchMatches(state: EditorState): { count: number; capped: boolean } | null {
+  try {
+    if (!searchPanelOpen(state)) return null;
+    const query = getSearchQuery(state);
+    if (!query.search || !query.valid) return null;
+    const cursor = query.getCursor(state) as Iterator<{ from: number; to: number }>;
+    let n = 0;
+    for (let step = cursor.next(); !step.done; step = cursor.next()) {
+      if (step.value.from === step.value.to) continue; // zero-length regexp match
+      if (++n >= SEARCH_COUNT_CAP) return { count: n, capped: true };
+    }
+    return { count: n, capped: false };
+  } catch {
+    return null; // fail-soft — a bad query must never break the status bar
+  }
+}
+
+let searchCountTimer: number | null = null;
+const searchCountTracker = EditorView.updateListener.of((u) => {
+  let queryChanged = false;
+  try {
+    queryChanged = !getSearchQuery(u.startState).eq(getSearchQuery(u.state));
+  } catch { /* fail-soft */ }
+  const was = searchPanelOpen(u.startState);
+  const is = searchPanelOpen(u.state);
+  if (!u.docChanged && was === is && !queryChanged) return;
+
+  // Counting walks the WHOLE document, so typing with the panel open would
+  // re-walk it on every keystroke. Opening the panel or changing the query
+  // deserves an immediate answer; an edit can wait a beat.
+  const immediate = was !== is || queryChanged;
+  if (searchCountTimer !== null) window.clearTimeout(searchCountTimer);
+  const run = () => {
+    searchCountTimer = null;
+    useEditorStore.getState().setSearchMatches(countSearchMatches(u.view.state));
+  };
+  if (immediate) run();
+  else searchCountTimer = window.setTimeout(run, 150);
 });
 
 // ── 2-char structure gutter (Phase 14.3 Track 5c) ──
@@ -2158,6 +2209,13 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
   const viewRef = useRef<import('@codemirror/view').EditorView | null>(null);
   useEffect(() => () => {
     if (viewRef.current) clearActiveEditorView(viewRef.current);
+    // The match count belongs to a live search in a live editor. No update
+    // listener fires once the view is gone, so without this the status bar
+    // would keep reporting matches for a document that is no longer being
+    // searched — or shown at all. Unconditional: a mode switch remounts with a
+    // fresh EditorState, which has no panel, so null is the honest starting
+    // value there too.
+    useEditorStore.getState().setSearchMatches(null);
   }, []);
 
   // Consume a reveal parked by another surface (a content-search hit). Keyed
@@ -2249,6 +2307,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       ...(language === 'code' && codeLang?.path === activeTabPath ? [codeLang.ext] : []),
       editorTopLineTracker,
       cursorTracker,
+      searchCountTracker,
       ...(livePreview && language === 'markdown' ? livePreviewExtensions : []),
       // Minimap for all languages. Its geometry is honest now that DFD
       // layers are stripped at the tab boundary (the dominant distortion was
