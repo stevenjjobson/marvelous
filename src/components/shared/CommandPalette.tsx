@@ -4,7 +4,6 @@ import { FileText, Folder, GitBranch, Library, Search, X } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { useWorkspaceStore, temporaryWorkspaces } from '../../stores/workspaceStore';
 import { viewerKindForPath } from '../../stores/editorStore';
-import { useFileOperations } from '../../hooks/useFileOperations';
 import { useFuzzySearch } from '../../hooks/useFuzzySearch';
 import { flattenTree } from '../../lib/file-index';
 import { openFileAtLine } from '../../lib/reveal';
@@ -211,7 +210,6 @@ function Palette() {
   const rawTemps = useWorkspaceStore((s) => s.tempWorkspaces);
   const pinStatuses = useWorkspaceStore((s) => s.pinStatuses);
   const pinVaults = useWorkspaceStore((s) => s.pinVaults);
-  const { openFileInEditor } = useFileOperations();
   // Seeded when opened from the status bar's last-search button; empty for
   // every other door. Read once at mount and cleared in the focus effect.
   const [query, setQuery] = useState(() => useAppStore.getState().paletteSeed ?? '');
@@ -462,8 +460,15 @@ function Palette() {
   };
 
   const activate = (row: Row) => {
+    // Both kinds carry the term. You searched for a word; where it appears in
+    // whatever you open is the thing you wanted to know, and which KIND of row
+    // you happened to click is an internal distinction with no meaning to a
+    // reader — a filename and its contents can both contain the same word.
+    // The editor drops the term if the document does not actually contain it,
+    // so a name that matched a word the file never uses opens quietly.
     if (row.kind === 'file') {
-      void openFileInEditor(row.path);
+      // No line: opening a file by name is not being sent anywhere in it.
+      void openFileAtLine(row.path, null, query);
       close();
     } else if (row.kind === 'hit') {
       // The same string the scan matched on, so the editor's highlights agree

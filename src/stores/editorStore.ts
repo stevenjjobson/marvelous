@@ -125,8 +125,14 @@ interface EditorState {
    *  `query`, when present, is the term that found this line — handed to
    *  CodeMirror's own search so every other match in the file lights up and
    *  ticks down the minimap, rather than the reader landing on one hit with no
-   *  sense of the rest. */
-  pendingReveal: { path: string; line: number; query?: string } | null;
+   *  sense of the rest.
+   *
+   *  `line` is a HINT, not a coordinate, and null means "no particular line —
+   *  just show me the term". The scan indexes the file on DISK while the
+   *  editor holds stripDfdLayers output, so on a DFD-managed file the two
+   *  number the same document differently; the editor reconciles that against
+   *  the buffer it actually has. */
+  pendingReveal: { path: string; line: number | null; query?: string } | null;
 
   openFile: (tab: EditorTab) => void;
   closeTab: (path: string) => void;
@@ -155,7 +161,7 @@ interface EditorState {
   snapshotPreTransfer: (path: string, content: string, wasDirty: boolean) => void;
   restorePreTransfer: (path: string) => void;
   setSavePanelOpen: (open: boolean) => void;
-  requestReveal: (path: string, line: number, query?: string) => void;
+  requestReveal: (path: string, line: number | null, query?: string) => void;
   clearReveal: () => void;
 }
 

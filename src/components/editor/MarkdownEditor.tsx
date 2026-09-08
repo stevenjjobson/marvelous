@@ -2260,13 +2260,40 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
     if (!pendingReveal || pendingReveal.path !== activeTabPath) return;
     const view = viewRef.current;
     if (!view) return;
-    // Clamped: the file may have shrunk since the scan read it.
-    const lineNo = Math.min(pendingReveal.line + 1, view.state.doc.lines);
-    const pos = view.state.doc.line(lineNo).from;
-    view.dispatch({
-      selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
-    });
+    const doc = view.state.doc;
+    const term = pendingReveal.query ?? '';
+    const needle = term.toLowerCase();
+    // Lowercased once; the scan is case-insensitive and so is the seeded query.
+    const hay = term ? doc.toString().toLowerCase() : '';
+    // Only seed a term the document actually contains. Opening a file BY NAME
+    // carries the query too — you searched for a word, and where it appears is
+    // the thing you wanted to know — but a filename can match a term the file
+    // never uses, and a search panel over zero matches is noise.
+    const seed = term.length > 0 && hay.includes(needle);
+
+    if (pendingReveal.line !== null) {
+      // The reported line is a HINT. It indexes the file ON DISK, while this
+      // buffer is stripDfdLayers output — on a DFD-managed file the two number
+      // the same document differently, by however many layer lines were
+      // removed above it. The file can also have been edited between the walk
+      // and the click. So: trust the line if the term is on it, otherwise take
+      // the occurrence NEAREST to it, which is right under both drifts and
+      // degrades to the old behaviour when there is no term at all.
+      const hintLine = Math.min(pendingReveal.line + 1, doc.lines);
+      let pos = doc.line(hintLine).from;
+      if (seed && !doc.line(hintLine).text.toLowerCase().includes(needle)) {
+        const after = hay.indexOf(needle, pos);
+        const before = hay.lastIndexOf(needle, pos);
+        const best = after < 0 ? before
+          : before < 0 ? after
+            : after - pos <= pos - before ? after : before;
+        if (best >= 0) pos = doc.lineAt(best).from;
+      }
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+      });
+    }
 
     // Landing on ONE match of a term you searched the whole workspace for is
     // half an answer — the others in this file are the rest of it. Handing the
@@ -2277,7 +2304,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
     // Decoration.none when there is no panel, and the minimap's tick channel
     // is gated the same way on purpose (getSearchQuery falls back to a
     // selection-derived query, which must never drive repaints).
-    if (pendingReveal.query) {
+    if (seed) {
       // PANEL FIRST, then the query. This ordering is load-bearing and was
       // measured, not reasoned: ForgeNTT ships the same seeded find (e85aa4d)
       // and a hand-test there found that a setSearchQuery dispatched BEFORE
@@ -2300,7 +2327,6 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       // still assembling is a query it can overwrite from an empty input.
       // Deferring costs one frame and removes the race rather than reasoning
       // about who wins it.
-      const term = pendingReveal.query;
       openSearchPanel(view);
       requestAnimationFrame(() => {
         if (!view.dom.isConnected) return;
