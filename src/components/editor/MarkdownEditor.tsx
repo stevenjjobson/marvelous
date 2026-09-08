@@ -5,7 +5,7 @@ import { yaml } from '@codemirror/lang-yaml';
 import { EditorView, Decoration, type DecorationSet, WidgetType, hoverTooltip, gutter, GutterMarker, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { search } from '@codemirror/search';
+import { search, SearchQuery, setSearchQuery, openSearchPanel } from '@codemirror/search';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree, foldable, foldedRanges, foldEffect, unfoldEffect, codeFolding } from '@codemirror/language';
 import { layoutMinimap, layoutFactsEffect, MINIMAP_MODES, type MinimapMode } from './minimap';
 import { tags as t } from '@lezer/highlight';
@@ -2178,7 +2178,41 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       selection: { anchor: pos },
       effects: EditorView.scrollIntoView(pos, { y: 'center' }),
     });
-    view.focus();
+
+    // Landing on ONE match of a term you searched the whole workspace for is
+    // half an answer — the others in this file are the rest of it. Handing the
+    // term to CodeMirror's own search lights every match in the document and
+    // ticks them all down the minimap, both of which already exist.
+    //
+    // The panel has to open for either: CM's highlighter returns
+    // Decoration.none when there is no panel, and the minimap's tick channel
+    // is gated the same way on purpose (getSearchQuery falls back to a
+    // selection-derived query, which must never drive repaints).
+    if (pendingReveal.query) {
+      // Query FIRST. openSearchPanel re-derives the query from the selection
+      // and only falls back to the stored spec — which is ours only if it is
+      // already stored. The reveal above leaves an empty cursor, so the
+      // fallback is what wins.
+      //
+      // literal: true because the scan was a plain substring match; without it
+      // a term containing a backslash escape would be interpreted rather than
+      // found, and the editor would disagree with the result that sent it here.
+      view.dispatch({
+        effects: setSearchQuery.of(
+          new SearchQuery({ search: pendingReveal.query, caseSensitive: false, literal: true }),
+        ),
+      });
+      openSearchPanel(view);
+      // openSearchPanel focuses and selects its own field — right when you
+      // pressed Ctrl+F, wrong when you arrived by opening a result, where the
+      // document is what you came to read. F3 still steps through matches from
+      // here. Next frame, because the panel focuses itself as it mounts.
+      // isConnected-guarded, the same check the Ctrl+F steer uses: a tab
+      // closed within the frame would otherwise be focused on its way out.
+      requestAnimationFrame(() => { if (view.dom.isConnected) view.focus(); });
+    } else {
+      view.focus();
+    }
     useEditorStore.getState().clearReveal();
   }, [pendingReveal, activeTabPath, activeTab?.content]);
 

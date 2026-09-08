@@ -447,7 +447,9 @@ function Palette() {
       void openFileInEditor(row.path);
       close();
     } else if (row.kind === 'hit') {
-      void openFileAtLine(row.path, row.line);
+      // The same string the scan matched on, so the editor's highlights agree
+      // with the row that sent you there rather than nearly agreeing.
+      void openFileAtLine(row.path, row.line, query);
       close();
     } else if (row.kind === 'action') {
       void runContentSearch();

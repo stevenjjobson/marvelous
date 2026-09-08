@@ -12,8 +12,10 @@
 import { useEditorStore, viewerKindForPath } from '../stores/editorStore';
 import { openFileByPath } from './open-file';
 
-/** Open `path` and reveal its 0-based `line`. */
-export async function openFileAtLine(path: string, line: number): Promise<void> {
+/** Open `path` and reveal its 0-based `line`. `query`, when given, is the term
+ *  that found the line: it becomes the editor's search query, which lights
+ *  every match in the file and ticks them down the minimap. */
+export async function openFileAtLine(path: string, line: number, query?: string): Promise<void> {
   const store = useEditorStore.getState();
 
   // Viewer tabs (pdf/html) render in an iframe with no editor and no lines,
@@ -27,7 +29,7 @@ export async function openFileAtLine(path: string, line: number): Promise<void> 
   // the same call Ctrl+F already makes, for the same reason.
   if (store.editorMode === 'preview') store.setEditorMode('live');
 
-  store.requestReveal(path, line);
+  store.requestReveal(path, line, query);
   await openFileByPath(path);
 
   // openFileByPath no-ops silently when the file cannot be read (it may have

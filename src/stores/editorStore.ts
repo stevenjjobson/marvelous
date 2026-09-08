@@ -114,8 +114,13 @@ interface EditorState {
    *  the editor is not remounted on a tab switch (panelKey carries panel ids,
    *  not the path), so the live EditorView still holds the PREVIOUS document
    *  for a beat after the tab changes. Scrolling it then lands on the wrong
-   *  line of the wrong file, or throws past the end of a shorter one. */
-  pendingReveal: { path: string; line: number } | null;
+   *  line of the wrong file, or throws past the end of a shorter one.
+   *
+   *  `query`, when present, is the term that found this line — handed to
+   *  CodeMirror's own search so every other match in the file lights up and
+   *  ticks down the minimap, rather than the reader landing on one hit with no
+   *  sense of the rest. */
+  pendingReveal: { path: string; line: number; query?: string } | null;
 
   openFile: (tab: EditorTab) => void;
   closeTab: (path: string) => void;
@@ -143,7 +148,7 @@ interface EditorState {
   snapshotPreTransfer: (path: string, content: string, wasDirty: boolean) => void;
   restorePreTransfer: (path: string) => void;
   setSavePanelOpen: (open: boolean) => void;
-  requestReveal: (path: string, line: number) => void;
+  requestReveal: (path: string, line: number, query?: string) => void;
   clearReveal: () => void;
 }
 
@@ -394,6 +399,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   setSavePanelOpen: (open) => set({ savePanelOpen: open }),
-  requestReveal: (path, line) => set({ pendingReveal: { path, line } }),
+  requestReveal: (path, line, query) => set({ pendingReveal: { path, line, query } }),
   clearReveal: () => set({ pendingReveal: null }),
 }));
