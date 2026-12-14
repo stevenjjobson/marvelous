@@ -339,7 +339,12 @@ const MODE_ROW_PX: Record<MinimapMode, number> = {
 const MAX_LINES = 20000; // beyond this, bars are skipped (overlay still works)
 const TYPING_DEBOUNCE_MS = 120;
 const SEARCH_LANE_W = 4; // right-edge tick lane (diff owns the left strip)
-const MAX_SEARCH_MATCHES = 2000; // ticks saturate visually long before this
+/** Cap on marked LINES (not matches — several matches on one line share a
+ *  tick). Bounds the per-repaint cursor walk. When it bites, the rest of the
+ *  lane is drawn dotted rather than left blank: an empty lane reads as "no
+ *  matches below here", which is the one thing the cap cannot claim. */
+const MAX_SEARCH_TICKS = 2000;
+const MAX_SEARCH_STEPS = 10000; // absolute cursor-step cap — pathological regexps
 
 export interface MinimapSpec {
   /** 1-based doc lines to mark changed (diff view). */
@@ -1010,6 +1015,8 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // 4px is free by construction: word runs end at W-4, diff owns the
         // left strip.
         let searchTicks: { y: number; h: number }[] = [];
+        // Panel-space y where the walk gave up, or null when it reached the end.
+        let searchCappedAt: number | null = null;
         let searchPanelShowing = false;
         try {
           searchPanelShowing = searchPanelOpen(view.state);
@@ -1019,15 +1026,21 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             if (query.search.length > 0 && query.valid && (searchPanelShowing || selNow.empty)) {
               const sel = view.state.selection.main;
               const cursor = query.getCursor(view.state) as Iterator<{ from: number; to: number }>;
-              let guard = 0; // absolute cycle cap — pathological regexps
+              let guard = 0;
+              let lastLine = 0;
               for (let step = cursor.next(); !step.done; step = cursor.next()) {
-                if (searchTicks.length >= MAX_SEARCH_MATCHES || ++guard > 10000) break;
                 const { from, to } = step.value;
-                if (from === to) continue; // zero-length regexp match (a*) — no tick
                 const ln = doc.lineAt(from).number;
+                if (++guard > MAX_SEARCH_STEPS ||
+                    (searchTicks.length >= MAX_SEARCH_TICKS && ln !== lastLine)) {
+                  searchCappedAt = (lay.top[ln] ?? lay.totalH) - origin;
+                  break;
+                }
+                if (from === to) continue; // zero-length regexp match (a*) — no tick
                 const y = (lay.top[ln] ?? 0) - origin;
                 const h = Math.max(2, (lay.top[ln + 1] ?? lay.totalH) - (lay.top[ln] ?? 0));
-                searchTicks.push({ y, h });
+                if (ln !== lastLine) searchTicks.push({ y, h }); // one tick per line
+                lastLine = ln;
                 if (searchPanelShowing && from === sel.from && to === sel.to) {
                   ctx.globalAlpha = 0.18;
                   ctx.fillStyle = searchColor;
@@ -1038,6 +1051,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
           }
         } catch {
           searchTicks = []; // fail-soft — a bad query must never break the minimap
+          searchCappedAt = null;
         }
         ctx.globalAlpha = 1;
 
@@ -1678,6 +1692,17 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
         // Search tick lane — opaque, on top of everything.
         ctx.fillStyle = searchColor;
         for (const t of searchTicks) ctx.fillRect(W - SEARCH_LANE_W, t.y, SEARCH_LANE_W, t.h);
+        // Past the cap: a dotted lane to the end of the document — "matches
+        // continue, not drawn" — so the cap admits itself the way the scan's
+        // and the status bar's do. Clamped to this band; it can be long.
+        if (searchCappedAt !== null) {
+          const y1 = Math.min(H, lay.totalH - origin);
+          ctx.globalAlpha = 0.5;
+          for (let y = Math.max(0, searchCappedAt); y < y1; y += 4) {
+            ctx.fillRect(W - SEARCH_LANE_W, y, SEARCH_LANE_W, 2);
+          }
+          ctx.globalAlpha = 1;
+        }
       }
 
       panelY(e: MouseEvent): number {
