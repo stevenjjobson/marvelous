@@ -24,6 +24,8 @@ interface WorkspaceState {
   linkGraphVersion: number;
   bumpLinkGraph: () => void;
   selectedFilePath: string | null;
+  /** Open folders in the Workspace tree, as absolute paths, so one set serves
+   *  every workspace and each finds its own folders open on return. */
   expandedDirs: Set<string>;
 
   // Explorer sidebar — lazy Windows-style tree rooted at the user folder.
@@ -190,7 +192,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set((s) => ({
       workspace,
       selectedFilePath: null,
-      expandedDirs: new Set<string>(),
       // The folder you are in always has a chip. Pinned ones already do;
       // anything else joins the temporary group and STAYS there when you
       // switch away, so the bar reads like a taskbar rather than a
