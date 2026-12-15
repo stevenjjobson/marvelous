@@ -25,7 +25,7 @@ type OnContext = (x: number, y: number, path: string, isDir: boolean, hasChildre
 export function ExplorerTree() {
   const homeDir = useWorkspaceStore((s) => s.homeDir);
   const ensureHomeLoaded = useWorkspaceStore((s) => s.ensureHomeLoaded);
-  const children = useWorkspaceStore((s) => s.explorerChildren);
+  const homeEntries = useWorkspaceStore((s) => (s.homeDir ? s.explorerChildren[s.homeDir] : undefined));
   const drives = useWorkspaceStore((s) => s.drives);
   const favorites = useWorkspaceStore((s) => s.favorites);
   const [ctx, setCtx] = useState<{ x: number; y: number; path: string; isDir: boolean; hasChildren?: boolean; isRoot?: boolean } | null>(null);
@@ -38,7 +38,7 @@ export function ExplorerTree() {
     return <div className="p-3 text-[10px] text-[var(--color-text-muted)] italic">Loading home folder…</div>;
   }
 
-  const rootEntries = children[homeDir] ?? [];
+  const rootEntries = homeEntries ?? [];
   const homeName = homeDir.split(/[\\/]/).filter(Boolean).pop() || homeDir;
   const onContext: OnContext = (x, y, path, isDir, hasChildren) => setCtx({ x, y, path, isDir, hasChildren });
 
@@ -127,17 +127,18 @@ function ExplorerNode({
   onContext: OnContext;
   icon?: 'drive';
 }) {
-  const expanded = useWorkspaceStore((s) => s.expandedExplorerDirs);
-  const children = useWorkspaceStore((s) => s.explorerChildren);
+  // Each row subscribes to its own facts only. Subscribing to the whole cache
+  // re-rendered every row for one new file, and this tree can be showing a
+  // folder with thousands of them.
+  const open = useWorkspaceStore((s) => s.expandedExplorerDirs.has(entry.path));
+  const kids = useWorkspaceStore((s) => s.explorerChildren[entry.path]);
+  const selected = useWorkspaceStore((s) => s.selectedFilePath === entry.path);
   const toggleExplorerDir = useWorkspaceStore((s) => s.toggleExplorerDir);
-  const selectedFilePath = useWorkspaceStore((s) => s.selectedFilePath);
   const { openFileInEditor } = useFileOperations();
 
   const pad = { paddingLeft: `${8 + depth * 12}px` };
 
   if (entry.is_dir) {
-    const open = expanded.has(entry.path);
-    const kids = children[entry.path];
     const FolderIcon = icon === 'drive' ? HardDrive : open ? FolderOpen : Folder;
     return (
       <div>
@@ -172,7 +173,6 @@ function ExplorerNode({
     );
   }
 
-  const selected = entry.path === selectedFilePath;
   return (
     <button
       ref={(el) => {

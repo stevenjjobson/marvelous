@@ -91,6 +91,12 @@ interface WorkspaceState {
   loadHomeDir: () => Promise<void>;
   ensureHomeLoaded: () => Promise<void>;
   toggleExplorerDir: (path: string) => Promise<void>;
+  /** Re-read the folders the Explorer is showing, and forget the collapsed
+   *  ones so they are read afresh when next opened. Returns without waiting:
+   *  an expanded folder on a dead network drive can take many seconds.
+   *  `within` limits the re-read to one subtree, for a caller that knows
+   *  where the change was. */
+  refreshExplorer: (within?: string) => void;
   /** Expand-only reveal: open every ancestor from the root down to dirPath. */
   expandExplorerTo: (dirPath: string) => Promise<void>;
   /** Expand every ancestor from the workspace root down to dirPath. */
@@ -151,6 +157,7 @@ let pinRefreshQueued = false;
 // Walks run off the main thread and can finish out of order, so only the
 // newest may write. A workspace switch counts as newer by calling refreshTree.
 let treeWalkId = 0;
+let explorerListId = 0;
 
 function persistFavorites(favorites: string[]) {
   void persistConfigPatch({ favorites });
@@ -268,7 +275,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setSidebarMode: (mode) => {
     localStorage.setItem('marvelous-sidebar-mode', mode);
     set({ sidebarMode: mode });
-    if (mode === 'explorer') void get().ensureHomeLoaded();
+    if (mode === 'explorer') {
+      // Tree events are not relayed to the Explorer while it is hidden.
+      get().refreshExplorer();
+      void get().ensureHomeLoaded();
+    }
   },
 
   loadHomeDir: async () => {
@@ -323,6 +334,32 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       } catch (err) {
         console.error('Failed to list directory:', path, err);
       }
+    }
+  },
+
+  refreshExplorer: (within) => {
+    const { homeDir, expandedExplorerDirs, explorerChildren } = get();
+    const cached = Object.keys(explorerChildren);
+    const shown = cached.filter((dir) => dir === homeDir || expandedExplorerDirs.has(dir));
+    if (shown.length < cached.length) {
+      set({ explorerChildren: Object.fromEntries(shown.map((dir) => [dir, explorerChildren[dir]])) });
+    }
+    const id = ++explorerListId;
+    for (const dir of within ? shown.filter((d) => isInside(d, within)) : shown) {
+      // Each folder lands on its own, so one slow drive cannot hold up the rest.
+      invoke<DirEntry[]>('list_dir', { path: dir })
+        .then((entries) => {
+          if (id !== explorerListId) return;
+          set((s) => {
+            const old = s.explorerChildren[dir];
+            // Gone from the cache means collapsed and forgotten meanwhile.
+            if (!old || sameEntries(old, entries)) return {};
+            return { explorerChildren: { ...s.explorerChildren, [dir]: entries } };
+          });
+        })
+        // Deleted or unreadable. If it was deleted, its parent's listing
+        // drops the row; if not, the last good listing beats an empty one.
+        .catch(() => {});
     }
   },
 

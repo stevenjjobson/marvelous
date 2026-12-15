@@ -22,6 +22,7 @@ import { resolveRecordingMode } from './recording';
  *  operation — none of these refresh themselves. */
 async function refreshAfter(path: string): Promise<void> {
   const ws = useWorkspaceStore.getState();
+  ws.refreshExplorer();
   await ws.refreshTree();
   void ws.refreshGit();
   void ws.refreshPinStatuses(path);

@@ -20,6 +20,8 @@ const DEBOUNCE_MS = 300;
 const REST_FACTOR = 4;
 
 let owed = false;
+/** Focus owes the whole Explorer; a tree event only speaks for the workspace. */
+let owedEverywhere = false;
 let running = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let restUntil = 0;
@@ -37,11 +39,18 @@ function pump(): void {
 
 async function run(): Promise<void> {
   if (useAppStore.getState().paletteOpen) return;
-  owed = false;
+  const everywhere = owedEverywhere;
+  owed = owedEverywhere = false;
   running = true;
   const started = performance.now();
   try {
-    await useWorkspaceStore.getState().refreshTree();
+    const ws = useWorkspaceStore.getState();
+    // The Explorer has no watcher of its own (it spans whole drives), so it
+    // catches up here: live inside the workspace, on focus everywhere else.
+    // Re-reading every expanded folder on each event would let one huge folder
+    // outside the workspace slow down every refresh of the tree.
+    if (ws.sidebarMode === 'explorer') ws.refreshExplorer(everywhere ? undefined : ws.workspace?.path);
+    await ws.refreshTree();
   } finally {
     const now = performance.now();
     restUntil = now + (now - started) * REST_FACTOR;
@@ -61,7 +70,10 @@ export function initTreeWatcher(): void {
 
   // Not redundant with the event: the OS watcher drops bursts silently (see
   // watch_workspace), and nothing else would ever notice.
-  window.addEventListener('focus', request);
+  window.addEventListener('focus', () => {
+    owedEverywhere = true;
+    request();
+  });
 
   useAppStore.subscribe((s, prev) => {
     if (prev.paletteOpen && !s.paletteOpen) pump();
