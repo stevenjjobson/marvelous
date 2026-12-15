@@ -259,6 +259,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!ws) return;
     try {
       const git = await invoke<WorkspaceInfo['git']>('git_repo_status');
+      // Switched folders while that ran: this status is not for the one on
+      // screen, and spreading `ws` would put the old workspace back.
+      if (get().workspace?.path !== ws.path) return;
       set({ workspace: { ...ws, git } });
     } catch (err) {
       console.error('Failed to refresh git status:', err);
