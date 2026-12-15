@@ -6,6 +6,7 @@ import { useEditorStore } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { shouldRecord } from '../../lib/file-ops';
 import { basename } from '../../lib/path';
+import { VersionNames } from '../git/VersionNames';
 import {
   authorsOf, groupHistory, notesOf, spanLabel, timeLabel, versionLabel,
   type HistoryGroup,
@@ -158,12 +159,15 @@ export function HistoryPanel({ filePath }: { filePath: string }) {
                             if (opening) follow(v);
                           }}
                           title={tooltip([v])}
-                          className={`w-full text-left flex items-baseline gap-1.5 px-1.5 py-1 rounded cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] text-[8px] ${
+                          className={`w-full text-left px-1.5 py-1 rounded cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)] text-[8px] ${
                             compare?.fromHash === v.hash ? 'bg-[var(--color-accent-muted)]' : ''
                           }`}
                         >
-                          <span className="shrink-0 text-[var(--color-text-secondary)]">{timeLabel(v)}</span>
-                          <span className="truncate text-[var(--color-text-muted)]">{notesOf([v])[0] ?? v.author}</span>
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="shrink-0 text-[var(--color-text-secondary)]">{timeLabel(v)}</span>
+                            <span className="truncate text-[var(--color-text-muted)]">{notesOf([v])[0] ?? v.author}</span>
+                          </div>
+                          <VersionNames group={[v]} size={8} />
                         </button>
                         {openVersion === v.hash && details(v, v)}
                       </div>
@@ -213,6 +217,7 @@ function GroupRow({ group, open, compared, onClick }: {
             <span className="ml-auto shrink-0 text-[8px] text-[var(--color-text-muted)]">{group.length} versions</span>
           )}
         </div>
+        <VersionNames group={group} size={8} />
         {notes.length > 0 && (
           <div className="flex gap-1 text-[8px] mt-0.5 text-[var(--color-text-secondary)]">
             <span className="truncate">{notes[0]}</span>

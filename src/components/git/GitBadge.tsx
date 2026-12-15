@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ChevronDown, ChevronRight, ChevronUp, Copy, FileText, FolderOpen, GitBranch, GitCommit, Minus, Plus, RefreshCw, Terminal, X } from 'lucide-react';
 import { invoke as invokeCmd } from '@tauri-apps/api/core';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
+import { VersionNames } from './VersionNames';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { resolveRecordingMode } from '../../lib/recording';
 import { groupHistory, spanLabel, timeLabel, type HistoryGroup } from '../../lib/history-view';
@@ -262,6 +263,7 @@ Click to switch.`}
                                 }`}
                               >
                                 <div className="text-[13px] leading-snug line-clamp-2">{c.message.split('\n')[0]}</div>
+                                <VersionNames group={[c]} size={11} />
                                 <div className="flex items-center gap-2.5 mt-1">
                                   <span className="text-[11px] font-mono text-[var(--color-accent)]">{c.short_hash}</span>
                                   <span className="text-[11px] text-[var(--color-text-muted)] truncate">{c.author}</span>
@@ -373,9 +375,12 @@ function SavesRow({ group, open, onClick }: { group: HistoryGroup; open: boolean
       className="w-full text-left flex items-center gap-1.5 px-4 py-2.5 border-b border-[var(--color-border)] transition-colors cursor-pointer hover:bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]"
     >
       <Chevron size={13} className="shrink-0 text-[var(--color-text-muted)]" />
-      <span className="text-[13px] truncate">
-        {group.length} saves to {files.size === 1 ? [...files][0] : `${files.size} files`}
-      </span>
+      <div className="min-w-0">
+        <div className="text-[13px] truncate">
+          {group.length} saves to {files.size === 1 ? [...files][0] : `${files.size} files`}
+        </div>
+        {!open && <VersionNames group={group} size={11} />}
+      </div>
       <span className="text-[11px] text-[var(--color-text-muted)] ml-auto shrink-0">{spanLabel(group)}</span>
     </button>
   );

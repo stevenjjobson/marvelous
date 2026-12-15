@@ -133,6 +133,8 @@ export interface GitLogEntry {
   timestamp: string;
   /** Marvelous worded the message itself ("Update notes.md"). */
   auto_message: boolean;
+  /** What the user called this version ("Name this version" on closing). */
+  names: string[];
 }
 
 /** Mirror of Rust CommitFileChange. */

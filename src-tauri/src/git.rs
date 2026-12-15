@@ -5,6 +5,7 @@
 //! otherwise every function returns AppError::NoRepo and the frontend hides
 //! the git surfaces.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -50,6 +51,8 @@ pub struct GitLogEntry {
     /// false for a typed note or anyone else's commit. The history views show
     /// the message only when it says something.
     pub auto_message: bool,
+    /// What the user called this version, newest name first (see `checkpoint`).
+    pub names: Vec<String>,
 }
 
 fn repo_root(repo: &Repository) -> Result<PathBuf, AppError> {
@@ -272,6 +275,28 @@ pub fn checkpoint(repo: &Repository, description: &str) -> Result<Option<String>
     Err(AppError::Git("checkpoint tag name exhausted retries".into()))
 }
 
+/// Every name given by `checkpoint`, by the commit it was given to. The order
+/// within one commit follows the tag names, which are timestamps.
+fn checkpoint_names(repo: &Repository) -> HashMap<git2::Oid, Vec<String>> {
+    let mut names: HashMap<git2::Oid, Vec<String>> = HashMap::new();
+    let Ok(refs) = repo.references_glob("refs/tags/marvelous/checkpoint-*") else {
+        return names;
+    };
+    for tag in refs.flatten() {
+        let Ok(commit) = tag.peel_to_commit() else { continue };
+        let Ok(annotated) = tag.peel_to_tag() else { continue };
+        let name = annotated.message().unwrap_or("").trim();
+        if !name.is_empty() {
+            names.entry(commit.id()).or_default().insert(0, name.to_string());
+        }
+    }
+    names
+}
+
+fn blob_at(commit: &git2::Commit, rel_path: &str) -> Option<git2::Oid> {
+    commit.tree().ok()?.get_path(Path::new(rel_path)).ok().map(|e| e.id())
+}
+
 fn commit_touches_file(commit: &git2::Commit, rel_path: &str) -> bool {
     let tree = match commit.tree() {
         Ok(t) => t,
@@ -295,7 +320,7 @@ fn commit_touches_file(commit: &git2::Commit, rel_path: &str) -> bool {
     false
 }
 
-fn log_entry(commit: &git2::Commit) -> GitLogEntry {
+fn log_entry(commit: &git2::Commit, names: Vec<String>) -> GitLogEntry {
     GitLogEntry {
         hash: commit.id().to_string(),
         short_hash: format!("{:.7}", commit.id()),
@@ -305,17 +330,18 @@ fn log_entry(commit: &git2::Commit) -> GitLogEntry {
             .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
             .unwrap_or_default(),
         auto_message: is_auto_message(commit),
+        names,
     }
 }
 
-/// Newest-first log of the commits `keep` accepts. Empty before the first
-/// commit.
+/// Newest-first commit log, of one file when `rel_path` is given. Empty before
+/// the first commit.
 fn log(
     repo: &Repository,
+    rel_path: Option<&str>,
     limit: usize,
-    keep: impl Fn(&git2::Commit) -> bool,
 ) -> Result<Vec<GitLogEntry>, AppError> {
-    if repo.is_empty().map_err(git_err)? || repo.head().is_err() {
+    if repo.head().is_err() {
         return Ok(Vec::new());
     }
     let mut revwalk = repo.revwalk().map_err(git_err)?;
@@ -327,28 +353,52 @@ fn log(
         .set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)
         .map_err(git_err)?;
 
+    let mut names = checkpoint_names(repo);
+    // A name is given to the whole folder, usually at a commit that did not
+    // touch this file. What it names here is the content the file had then, so
+    // it waits for the version that wrote that content.
+    let mut waiting: Vec<(git2::Oid, String)> = Vec::new();
     let mut entries = Vec::new();
     for oid in revwalk {
         if entries.len() >= limit {
             break;
         }
         let commit = repo.find_commit(oid.map_err(git_err)?).map_err(git_err)?;
-        if keep(&commit) {
-            entries.push(log_entry(&commit));
+        let mut here = names.remove(&commit.id()).unwrap_or_default();
+        if let Some(rel_path) = rel_path {
+            if !here.is_empty() {
+                if let Some(blob) = blob_at(&commit, rel_path) {
+                    waiting.extend(here.drain(..).map(|name| (blob, name)));
+                }
+                here.clear();
+            }
+            if !commit_touches_file(&commit, rel_path) {
+                continue;
+            }
+            if !waiting.is_empty() {
+                let blob = blob_at(&commit, rel_path);
+                waiting.retain(|(wanted, name)| {
+                    let found = Some(*wanted) == blob;
+                    if found {
+                        here.push(name.clone());
+                    }
+                    !found
+                });
+            }
         }
+        entries.push(log_entry(&commit, here));
     }
     Ok(entries)
 }
 
 /// Commit log for one file.
 pub fn file_log(repo: &Repository, file_path: &str, limit: usize) -> Result<Vec<GitLogEntry>, AppError> {
-    let rel_path = make_relative(file_path, &repo_root(repo)?);
-    log(repo, limit, |commit| commit_touches_file(commit, &rel_path))
+    log(repo, Some(&make_relative(file_path, &repo_root(repo)?)), limit)
 }
 
 /// Repo-wide commit log, for the repository history overlay.
 pub fn repo_log(repo: &Repository, limit: usize) -> Result<Vec<GitLogEntry>, AppError> {
-    log(repo, limit, |_| true)
+    log(repo, None, limit)
 }
 
 /// Full content of a file at a specific commit.
@@ -645,6 +695,33 @@ mod tests {
         let auto: Vec<bool> = repo_log(&r.repo, 10).unwrap().iter().map(|e| e.auto_message).collect();
         // Newest first: theirs, our delete, our save with a space, the note, our save.
         assert_eq!(auto, [false, true, true, false, true]);
+    }
+
+    #[test]
+    fn a_name_lands_on_the_version_the_file_had_then() {
+        let r = TempRepo::new();
+        r.save("a.md", "1", None);
+        r.save("a.md", "2", None);
+        r.save("b.md", "x", None);
+        checkpoint(&r.repo, "Draft one").unwrap();
+        r.save("a.md", "3", None);
+        r.save("new.md", "later", None);
+        checkpoint(&r.repo, "Draft two").unwrap();
+        checkpoint(&r.repo, "Sent to Sam").unwrap();
+        // Somebody else's tag is not one of ours.
+        let head = r.repo.head().unwrap().peel_to_commit().unwrap();
+        r.repo.tag_lightweight("v1.0", head.as_object(), false).unwrap();
+
+        let names = |f: &str| -> Vec<Vec<String>> {
+            file_log(&r.repo, &r.path(f), 10).unwrap().into_iter().map(|e| e.names).collect()
+        };
+        let none: Vec<String> = vec![];
+        assert_eq!(names("a.md"), [vec!["Sent to Sam".into(), "Draft two".into()], vec!["Draft one".to_string()], none.clone()]);
+        // Did not exist when "Draft one" was given.
+        assert_eq!(names("new.md"), [vec!["Sent to Sam".to_string(), "Draft two".into()]]);
+
+        let repo: Vec<usize> = repo_log(&r.repo, 10).unwrap().iter().map(|e| e.names.len()).collect();
+        assert_eq!(repo, [2, 0, 1, 0, 0]);
     }
 
     #[test]
