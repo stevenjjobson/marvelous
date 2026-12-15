@@ -60,7 +60,7 @@ pub fn run() {
             workspace_commands::get_workspace,
             workspace_commands::list_workspace_files,
             workspace_commands::list_markdown_files,
-            workspace_commands::get_backlinks,
+            workspace_commands::get_markdown_backlinks,
             workspace_commands::get_wikilink_refs,
             workspace_commands::rewrite_text_links,
             workspace_commands::get_home_dir,

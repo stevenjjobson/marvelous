@@ -188,7 +188,7 @@ function askName(
 /**
  * What a rename is about to affect, counted rather than merely disclaimed.
  *
- * Counts through planLinkUpdate rather than get_backlinks so this number and
+ * Counts through planLinkUpdate, as the Backlinks pane does, so this number and
  * the review's number are the same number — the plan drops links that resolve
  * to a different file of the same name, and the backend scan ignores anything
  * inside a code fence. A warning that says four and a review that offers three

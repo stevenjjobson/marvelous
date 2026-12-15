@@ -332,70 +332,166 @@ pub struct Backlink {
     pub context: String,
 }
 
-/// Scan workspace markdown for references to the given file: wikilinks to
-/// its stem (`[[stem]]` / `[[stem|label]]` / `[[stem#heading]]`) or markdown
-/// links whose target ends with its filename.
+/// Notes holding a markdown link, `[text](path/to/file.md)`, to the given file.
+///
+/// Wikilinks are not here: the pane takes those from the scan a rename uses
+/// (get_wikilink_refs), so its count and the rename's are one number. Only real
+/// links count. A filename merely mentioned in the text is not one, and most
+/// folders hold many files called README.md.
 #[tauri::command]
-pub fn get_backlinks(state: State<AppState>, path: String) -> Result<Vec<Backlink>, AppError> {
+pub async fn get_markdown_backlinks(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Vec<Backlink>, AppError> {
     let root = state.workspace_path()?;
-    let target = PathBuf::from(&path);
-    let stem = target
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let filename = target
-        .file_name()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if stem.is_empty() {
-        return Ok(Vec::new());
-    }
+    off_main(move || markdown_backlinks(&root, Path::new(&path))).await
+}
 
+fn markdown_backlinks(root: &Path, target: &Path) -> Vec<Backlink> {
+    let wanted = path_key(target);
     let mut files = Vec::new();
-    collect_markdown(&root, 0, &mut files);
+    collect_markdown(root, 0, &mut files);
 
     let mut out = Vec::new();
     for f in files {
-        if f.path.eq_ignore_ascii_case(&path) {
+        let from = Path::new(&f.path);
+        if path_key(from) == wanted {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&f.path) else {
+        let Ok(content) = fs::read_to_string(from) else {
             continue;
         };
-        let lower = content.to_lowercase();
-        let wikilink_hit = lower.contains(&format!("[[{}]]", stem))
-            || lower.contains(&format!("[[{}|", stem))
-            || lower.contains(&format!("[[{}#", stem));
-        let mdlink_hit = lower.contains(&format!("{})", filename))
-            || lower.contains(&format!("{}#", filename));
-        if !(wikilink_hit || mdlink_hit) {
-            continue;
-        }
-        let context = content
-            .lines()
-            .find(|l| {
-                let ll = l.to_lowercase();
-                ll.contains(&format!("[[{}", stem)) || ll.contains(&filename)
-            })
-            .unwrap_or("")
-            .trim()
-            .chars()
-            .take(200)
-            .collect();
-        out.push(Backlink {
-            title: f.title,
-            path: f.path,
-            context,
+        let hit = code_aware_lines(&content).into_iter().find(|l| {
+            !l.fenced
+                && markdown_targets(l.text)
+                    .iter()
+                    .any(|(at, t)| !l.is_code(*at) && link_points_at(t, from, root, &wanted))
         });
+        if let Some(line) = hit {
+            out.push(Backlink {
+                title: f.title,
+                context: line.text.trim().chars().take(200).collect(),
+                path: f.path,
+            });
+        }
     }
-    Ok(out)
+    out
+}
+
+/// A path as something to compare: `.` and `..` folded, case ignored. Purely
+/// textual, so it works for a target that does not exist.
+fn path_key(path: &Path) -> String {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out.to_string_lossy().replace('\\', "/").to_lowercase()
+}
+
+/// Every markdown link target on one line, with the byte offset of the link's
+/// own punctuation: `](target)`, `](<target>)`, and `[id]: target`.
+fn markdown_targets(line: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    for (at, _) in line.match_indices("](") {
+        if let Some(target) = link_destination(&line[at + 2..]) {
+            out.push((at, target));
+        }
+    }
+    if line.trim_start().starts_with('[') {
+        if let Some(at) = line.find("]:") {
+            // The first bracket pair on the line, or this is not a definition.
+            if line.find(']') == Some(at) {
+                if let Some(target) = link_destination(&line[at + 2..]) {
+                    out.push((at, target));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The destination at the start of `rest`: everything inside `<...>`, or up to
+/// the first space or unbalanced `)`.
+fn link_destination(rest: &str) -> Option<&str> {
+    let rest = rest.trim_start();
+    if let Some(inner) = rest.strip_prefix('<') {
+        return inner.find('>').map(|end| &inner[..end]);
+    }
+    let mut depth = 0;
+    let mut end = rest.len();
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => {
+                end = i;
+                break;
+            }
+            ')' => depth -= 1,
+            c if c.is_whitespace() => {
+                end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    (end > 0).then(|| &rest[..end])
+}
+
+/// Whether a link written in `from` opens the file `wanted` names.
+///
+/// Relative to the note first, as markdown defines it. A link that leads
+/// nowhere from there is tried from the workspace root, which is how many docs
+/// folders write theirs.
+fn link_points_at(target: &str, from: &Path, root: &Path, wanted: &str) -> bool {
+    let target = target.split(['#', '?']).next().unwrap_or("");
+    // "https:", "mailto:". One letter before the colon is a drive, not a scheme.
+    let has_scheme = target.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    });
+    if target.is_empty() || has_scheme {
+        return false;
+    }
+    let target = percent_decode(target);
+    let from_root = root.join(target.trim_start_matches(['/', '\\']));
+    if target.starts_with(['/', '\\']) {
+        return path_key(&from_root) == wanted;
+    }
+    let relative = from.parent().unwrap_or(root).join(&target);
+    path_key(&relative) == wanted || (path_key(&from_root) == wanted && !relative.exists())
+}
+
+/// `my%20note.md` to `my note.md`. Anything that is not a valid escape is left
+/// as written.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push(hi * 16 + lo);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
 /// One wikilink occurrence, located precisely enough to rewrite.
 ///
-/// `get_backlinks` cannot drive a rewrite: it reports one context line per
-/// FILE with no offsets, which answers "does anything link here" and nothing
-/// more. This reports every occurrence with the byte span of the name itself.
+/// Reports every occurrence with the byte span of the name itself, which is what
+/// a rewrite needs and more than the Backlinks pane does.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WikiRefSpan {
@@ -509,6 +605,58 @@ fn inline_code_ranges(line: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// One line of a document and which parts of it are code.
+struct CodeAwareLine<'a> {
+    /// 1-based.
+    number: usize,
+    /// Byte offset of the line within the document.
+    start: usize,
+    /// Without its line ending.
+    text: &'a str,
+    /// Inside a fenced block, so all of it is code.
+    fenced: bool,
+    inline: Vec<(usize, usize)>,
+}
+
+impl CodeAwareLine<'_> {
+    /// Whether the byte at `at` within this line is code.
+    fn is_code(&self, at: usize) -> bool {
+        self.fenced || self.inline.iter().any(|&(s, e)| at >= s && at < e)
+    }
+}
+
+/// Every line except the fence markers themselves, which are never content.
+fn code_aware_lines(content: &str) -> Vec<CodeAwareLine<'_>> {
+    let mut out = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut next_start = 0usize;
+    // split_inclusive keeps the terminator, so offsets accumulate identically
+    // whether the file is LF or CRLF.
+    for (idx, raw) in content.split_inclusive('\n').enumerate() {
+        let text = raw.trim_end_matches(['\n', '\r']);
+        let start = next_start;
+        next_start += raw.len();
+
+        let fenced = fence.is_some();
+        match (fence, fence_marker(text)) {
+            (Some((c, n)), Some((fc, fnum))) => {
+                if fc == c && fnum >= n {
+                    fence = None;
+                }
+                continue;
+            }
+            (None, Some(marker)) => {
+                fence = Some(marker);
+                continue;
+            }
+            _ => {}
+        }
+        let inline = if fenced { Vec::new() } else { inline_code_ranges(text) };
+        out.push(CodeAwareLine { number: idx + 1, start, text, fenced, inline });
+    }
+    out
+}
+
 /// One hit inside one file. Pure text in, positions out — the half of the
 /// scan with no filesystem in it, and so the half that can be tested.
 struct ScanHit {
@@ -532,32 +680,8 @@ struct ScanHit {
 /// surfaces them unticked (operator ruling 2026-08-31).
 fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
     let mut hits = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    let mut line_start = 0usize;
-    // split_inclusive keeps the terminator, so offsets accumulate identically
-    // whether the file is LF or CRLF.
-    for (idx, raw) in content.split_inclusive('\n').enumerate() {
-        let line = raw.trim_end_matches(['\n', '\r']);
-        let base = line_start;
-        line_start += raw.len();
-
-        let fenced = fence.is_some();
-        if let Some((fc, fnum)) = fence {
-            // The marker line itself is never content, whichever way it turns.
-            if let Some((c, n)) = fence_marker(line) {
-                if c == fc && n >= fnum {
-                    fence = None;
-                }
-                continue;
-            }
-        } else if let Some(marker) = fence_marker(line) {
-            fence = Some(marker);
-            continue;
-        }
-
-        // Inside a fence the whole line is code, so there is nothing finer to
-        // work out.
-        let code = if fenced { Vec::new() } else { inline_code_ranges(line) };
+    for l in code_aware_lines(content) {
+        let line = l.text;
         let mut k = 0usize;
         while let Some(open_rel) = line[k..].find("[[") {
             let open = k + open_rel;
@@ -566,7 +690,6 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
             };
             let close = open + 2 + close_rel;
             k = close + 2;
-            let in_code = fenced || code.iter().any(|&(s, e)| open >= s && open < e);
             let inner = &line[open + 2..close];
             // The TS pattern excludes ']' from both halves; a stray one means
             // this is not a wikilink.
@@ -581,12 +704,12 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
                 continue;
             }
             hits.push(ScanHit {
-                line: idx + 1,
-                offset: base + open + 2 + lead,
+                line: l.number,
+                offset: l.start + open + 2 + lead,
                 len: stem.len(),
                 stem: stem.to_string(),
                 context: line.trim().chars().take(200).collect(),
-                in_code,
+                in_code: l.is_code(open),
             });
         }
     }
@@ -605,27 +728,31 @@ fn scan_content(content: &str, wanted: &str) -> Vec<ScanHit> {
 /// Skips the target file itself: its own path is changing, so a self-reference
 /// recorded here would carry a stale path by the time anything applied it.
 #[tauri::command]
-pub fn get_wikilink_refs(
-    state: State<AppState>,
+pub async fn get_wikilink_refs(
+    state: State<'_, AppState>,
     path: String,
 ) -> Result<Vec<WikiFileRefs>, AppError> {
     let root = state.workspace_path()?;
+    off_main(move || wikilink_refs(&root, &path)).await
+}
+
+fn wikilink_refs(root: &Path, path: &str) -> Vec<WikiFileRefs> {
     let wanted = wiki_normalize(
-        &PathBuf::from(&path)
+        &Path::new(path)
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default(),
     );
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
     let mut files = Vec::new();
-    collect_markdown(&root, 0, &mut files);
+    collect_markdown(root, 0, &mut files);
 
     let mut out = Vec::new();
     for f in files {
-        if f.path.eq_ignore_ascii_case(&path) {
+        if f.path.eq_ignore_ascii_case(path) {
             continue;
         }
         let Ok(content) = fs::read_to_string(&f.path) else {
@@ -652,7 +779,7 @@ pub fn get_wikilink_refs(
             refs,
         });
     }
-    Ok(out)
+    out
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -707,7 +834,7 @@ pub fn rewrite_text_links(
 
 #[cfg(test)]
 mod wikilink_tests {
-    use super::{scan_content, wiki_normalize};
+    use super::*;
 
     /// The offset must land on the stem itself, not on the brackets — that is
     /// what lets a rewrite leave an alias and a heading alone.
@@ -716,6 +843,66 @@ mod wikilink_tests {
             .iter()
             .map(|h| &src[h.offset..h.offset + h.len])
             .collect()
+    }
+
+    /// Titles of the notes whose markdown links reach `target`.
+    fn linking_to(files: &[(&str, &str)], target: &str) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let mut out: Vec<String> = markdown_backlinks(dir.path(), &dir.path().join(target))
+            .into_iter()
+            .map(|b| path_key(Path::new(&b.path).strip_prefix(dir.path()).unwrap()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_mention_is_not_a_link() {
+        let files = [
+            ("readme.md", "# Target"),
+            ("a.md", "Start here (see README.md) or readme.md#setup."),
+            ("b.md", "[guide](guide-readme.md)"),
+            ("c.md", "`[x](readme.md)` is how you write one\n```\n[x](readme.md)\n```\n"),
+            ("d.md", "[web](https://example.com/readme.md) [mail](mailto:a@readme.md)"),
+            ("readme/self.md", "[[readme]]"),
+        ];
+        assert!(linking_to(&files, "readme.md").is_empty());
+    }
+
+    #[test]
+    fn finds_every_way_of_writing_a_markdown_link() {
+        let files = [
+            ("docs/my note (1).md", "# Target"),
+            ("docs/same.md", "[x](my%20note%20(1).md)"),
+            ("docs/angle.md", "[x](<my note (1).md> \"a title\")"),
+            ("docs/heading.md", "[x](./my%20note%20(1).md#part)"),
+            ("docs/ref.md", "[x][n]\n\n[n]: my%20note%20(1).md\n"),
+            ("up/one.md", "[x](../docs/MY%20note%20(1).md)"),
+            ("up/root.md", "[x](docs/my%20note%20(1).md)"),
+            ("up/slash.md", "[x](/docs/my%20note%20(1).md)"),
+            ("up/wrong.md", "[x](my%20note%20(1).md)"),
+        ];
+        assert_eq!(
+            linking_to(&files, "docs/my note (1).md"),
+            ["docs/angle.md", "docs/heading.md", "docs/ref.md", "docs/same.md", "up/one.md", "up/root.md", "up/slash.md"]
+        );
+    }
+
+    #[test]
+    fn a_link_belongs_to_the_file_it_opens_not_its_namesake() {
+        let files = [
+            ("notes.md", "# Root"),
+            ("sub/notes.md", "# Sub"),
+            ("sub/a.md", "[x](notes.md)"),
+            ("b.md", "[x](notes.md)"),
+        ];
+        assert_eq!(linking_to(&files, "notes.md"), ["b.md"]);
+        assert_eq!(linking_to(&files, "sub/notes.md"), ["sub/a.md"]);
     }
 
     #[test]

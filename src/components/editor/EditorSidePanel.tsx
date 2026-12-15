@@ -4,6 +4,7 @@ import { Link, GitBranch, FileText } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useFileOperations } from '../../hooks/useFileOperations';
+import { loadBacklinks, type Backlinks } from '../../lib/backlinks';
 import { resolveWikilink, scanWikilinks } from '../../lib/wikilink';
 import { HistoryPanel } from './HistoryPanel';
 import type { Backlink } from '../../lib/types';
@@ -41,7 +42,9 @@ export function EditorSidePanel({ filePath }: { filePath: string }) {
 // ── Wikilinks panel ──
 
 function WikilinksPanel({ filePath }: { filePath: string }) {
-  const [backlinks, setBacklinks] = useState<Backlink[]>([]);
+  // null while the first scan for this file runs: "no links" is an answer, and
+  // not one to give before looking.
+  const [backlinks, setBacklinks] = useState<Backlinks | null>(null);
   const [outgoing, setOutgoing] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const linkGraphVersion = useWorkspaceStore((s) => s.linkGraphVersion);
@@ -59,14 +62,15 @@ function WikilinksPanel({ filePath }: { filePath: string }) {
     if (loadedFor.current !== filePath) {
       loadedFor.current = filePath;
       setLoading(true);
+      setBacklinks(null);
     }
     // Ignore a response that lands after the subject moved on — these two
     // scans are workspace-wide and can easily be outrun by a second rename.
     let live = true;
 
-    invoke<Backlink[]>('get_backlinks', { path: filePath })
+    loadBacklinks(filePath)
       .then((b) => { if (live) setBacklinks(b); })
-      .catch(() => { if (live) setBacklinks([]); });
+      .catch(() => { if (live) setBacklinks({ wiki: [], markdown: [] }); });
 
     invoke<string>('read_file', { path: filePath })
       .then((content) => {
@@ -103,27 +107,26 @@ function WikilinksPanel({ filePath }: { filePath: string }) {
       {/* Backlinks — files linking TO this file */}
       <div>
         <h4 className="text-[8px] uppercase tracking-wider text-[var(--color-text-muted)] font-semibold mb-1 px-1">
-          Backlinks ({backlinks.length})
+          Backlinks
         </h4>
-        {backlinks.length === 0 ? (
+        {backlinks === null ? (
+          <p className="text-[9px] text-[var(--color-text-muted)] px-1">Looking…</p>
+        ) : backlinks.wiki.length + backlinks.markdown.length === 0 ? (
           <p className="text-[9px] text-[var(--color-text-muted)] italic px-1">No files link to this note.</p>
         ) : (
-          <div className="space-y-0.5">
-            {backlinks.map((bl, i) => (
-              <button
-                key={i}
-                onClick={() => {
-                  void openFileInEditor(bl.path);
-                }}
-                className="w-full text-left px-1.5 py-1 rounded hover:bg-[var(--color-bg-hover)] cursor-pointer transition-colors"
-              >
-                <div className="flex items-center gap-1 text-[9px] text-[var(--color-text-secondary)]">
-                  <FileText size={9} className="shrink-0 text-[var(--color-text-muted)]" />
-                  <span className="truncate">{bl.title}</span>
-                </div>
-                <p className="text-[8px] text-[var(--color-text-muted)] truncate mt-0.5 pl-3">{bl.context}</p>
-              </button>
-            ))}
+          <div className="space-y-2">
+            <BacklinkGroup
+              label="Wikilinks"
+              hint="Notes with a [[wikilink]] to this one. Renaming it offers to update these."
+              links={backlinks.wiki}
+              onOpen={(path) => void openFileInEditor(path)}
+            />
+            <BacklinkGroup
+              label="Markdown links"
+              hint="Notes with a [text](path) link to this one. Renaming it does not update these."
+              links={backlinks.markdown}
+              onOpen={(path) => void openFileInEditor(path)}
+            />
           </div>
         )}
       </div>
@@ -150,6 +153,36 @@ function WikilinksPanel({ filePath }: { filePath: string }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function BacklinkGroup({ label, hint, links, onOpen }: {
+  label: string;
+  hint: string;
+  links: Backlink[];
+  onOpen: (path: string) => void;
+}) {
+  if (links.length === 0) return null;
+  return (
+    <div className="space-y-0.5">
+      <div className="px-1.5 text-[8px] text-[var(--color-text-muted)]" title={hint}>
+        {label} ({links.length})
+      </div>
+      {links.map((bl) => (
+        <button
+          key={bl.path}
+          onClick={() => onOpen(bl.path)}
+          title={bl.path}
+          className="w-full text-left px-1.5 py-1 rounded hover:bg-[var(--color-bg-hover)] cursor-pointer transition-colors"
+        >
+          <div className="flex items-center gap-1 text-[9px] text-[var(--color-text-secondary)]">
+            <FileText size={9} className="shrink-0 text-[var(--color-text-muted)]" />
+            <span className="truncate">{bl.title}</span>
+          </div>
+          <p className="text-[8px] text-[var(--color-text-muted)] truncate mt-0.5 pl-3">{bl.context}</p>
+        </button>
+      ))}
     </div>
   );
 }
