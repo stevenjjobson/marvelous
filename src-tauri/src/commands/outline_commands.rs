@@ -37,6 +37,8 @@ fn outline_headings(content: &str) -> Vec<OutlineHeading> {
                         fence = None;
                     }
                 }
+                // "```code``` and text" is inline code, not an opening fence.
+                None if marker == '`' && trimmed[len..].contains('`') => {}
                 None => fence = Some((marker, len)),
             }
             continue;
@@ -88,6 +90,12 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "Real");
         assert_eq!(out[1].text, "Real Two");
+    }
+
+    #[test]
+    fn inline_triple_backticks_do_not_hide_later_headings() {
+        let out = outline_headings("```code``` here\n# Still a heading\n");
+        assert_eq!(out.len(), 1);
     }
 
     #[test]

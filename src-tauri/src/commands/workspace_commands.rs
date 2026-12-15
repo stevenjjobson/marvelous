@@ -403,7 +403,9 @@ fn markdown_targets(line: &str) -> Vec<(usize, &str)> {
             out.push((at, target));
         }
     }
-    if line.trim_start().starts_with('[') {
+    // "[^1]: some text" is a footnote, and its first word is not a target.
+    let t = line.trim_start();
+    if t.starts_with('[') && !t.starts_with("[^") {
         if let Some(at) = line.find("]:") {
             // The first bracket pair on the line, or this is not a definition.
             if line.find(']') == Some(at) {
@@ -546,7 +548,9 @@ fn wiki_normalize(s: &str) -> String {
     out
 }
 
-/// A ``` or ~~~ fence marker on this line: the character and how many.
+/// A ``` or ~~~ fence marker on this line: the character and how many. A line
+/// like "```code``` and text" is inline code, not a fence: after a backtick
+/// marker, no more backticks may follow.
 fn fence_marker(line: &str) -> Option<(char, usize)> {
     let t = line.trim_start();
     let c = t.chars().next()?;
@@ -554,7 +558,7 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
         return None;
     }
     let n = t.chars().take_while(|&x| x == c).count();
-    if n < 3 {
+    if n < 3 || (c == '`' && t[n..].contains('`')) {
         None
     } else {
         Some((c, n))
@@ -870,6 +874,7 @@ mod wikilink_tests {
             ("c.md", "`[x](readme.md)` is how you write one\n```\n[x](readme.md)\n```\n"),
             ("d.md", "[web](https://example.com/readme.md) [mail](mailto:a@readme.md)"),
             ("readme/self.md", "[[readme]]"),
+            ("e.md", "Text[^1]\n\n[^1]: readme.md explains this\n"),
         ];
         assert!(linking_to(&files, "readme.md").is_empty());
     }
@@ -956,6 +961,17 @@ mod wikilink_tests {
         let hits = scan_content(src, "note");
         assert_eq!(hits.len(), 1);
         assert!(hits[0].in_code);
+    }
+
+    /// Three backticks can open inline code too, and then nothing below it is
+    /// in a block.
+    #[test]
+    fn inline_triple_backticks_do_not_open_a_fence() {
+        let src = "```code``` then [[note]]\n[[note]]\n```rust\n[[note]]\n```\n[[note]]\n";
+        let flags: Vec<bool> = scan_content(src, "note").iter().map(|h| h.in_code).collect();
+        assert_eq!(flags, [false, false, true, false]);
+        let files = [("t.md", ""), ("a.md", "```code``` here\n[x](t.md)\n")];
+        assert_eq!(linking_to(&files, "t.md"), ["a.md"]);
     }
 
     #[test]
