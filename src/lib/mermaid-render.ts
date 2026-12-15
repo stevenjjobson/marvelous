@@ -21,8 +21,9 @@ export type MermaidBucket = 'default' | 'dark';
 // The spacing has to shrink with the text: font size alone took a flowchart
 // from 590px tall to 542, because most of a diagram is fixed padding and gaps.
 // These are mermaid's defaults times 13/16, for the types whose layout is
-// spaced from config. Pie, gantt, journey and timeline draw to fixed sizes and
-// are left as they are.
+// spaced from config. Pie, gantt, journey, timeline, quadrant, xychart and most
+// of the rarer types draw to fixed sizes and are left as they are. index.css
+// lists the types that do shrink, to undo it in the expanded view.
 //
 // One fixed size, not the live editor zoom: it is baked into the SVG, so
 // tracking the zoom would re-render every diagram, and re-key every cached
@@ -172,9 +173,11 @@ const WIDGET_CHROME_PX = 32;
 /** Mermaid emits `viewBox="X Y W H"`; the SVG then scales to its container's
  *  width, so H is the height at full size and an upper bound below it. X and Y
  *  are 0 only for some types: sequence, git, mindmap, timeline and journey
- *  diagrams all start elsewhere. */
+ *  diagrams all start elsewhere, sometimes at a float small enough to print
+ *  with an exponent. Anchored to the root tag, because every arrowhead marker
+ *  inside has a viewBox of its own. */
 function svgIntrinsicHeight(svg: string): number | null {
-  const m = /viewBox="[-\d.]+ [-\d.]+ [\d.]+ ([\d.]+)"/.exec(svg);
+  const m = /^\s*<svg\b[^>]*?\sviewBox="[-+\d.e]+ [-+\d.e]+ [-+\d.e]+ ([-+\d.e]+)"/i.exec(svg);
   if (!m) return null;
   const h = parseFloat(m[1]);
   return Number.isFinite(h) && h > 0 ? h : null;

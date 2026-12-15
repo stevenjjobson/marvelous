@@ -101,8 +101,19 @@ body {
 
 /* Inline diagrams are laid out at the document's 13px (lib/mermaid-render).
    Expanding one is asking for it bigger, so the overlay draws the same SVG back
-   up at mermaid's own 16px. */
-.md-mermaid-expanded svg {
+   up at mermaid's own 16px. Only the types that setting shrinks: mermaid draws
+   the others (pie, gantt, quadrant and so on) at a fixed size, and enlarging
+   those would overshoot it. The attribute is mermaid's own name for the type. */
+.md-mermaid-expanded svg:is(
+  [aria-roledescription^="flowchart"],
+  [aria-roledescription="sequence"],
+  [aria-roledescription="class"],
+  [aria-roledescription="stateDiagram"],
+  [aria-roledescription="er"],
+  [aria-roledescription="requirement"],
+  [aria-roledescription="block"],
+  [aria-roledescription="mindmap"]
+) {
   zoom: calc(16 / 13);
 }
 
