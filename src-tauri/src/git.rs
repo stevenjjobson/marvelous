@@ -53,6 +53,12 @@ pub struct GitLogEntry {
     pub auto_message: bool,
     /// What the user called this version, newest name first (see `checkpoint`).
     pub names: Vec<String>,
+    /// In one file's log: this version started from the text of the next older
+    /// one in the list. False where two branches interleave, and there a
+    /// combined change across the pair would show edits nobody made.
+    pub continues_older: bool,
+    /// In one file's log: the version that removed the file.
+    pub deleted: bool,
 }
 
 fn repo_root(repo: &Repository) -> Result<PathBuf, AppError> {
@@ -275,19 +281,22 @@ pub fn checkpoint(repo: &Repository, description: &str) -> Result<Option<String>
     Err(AppError::Git("checkpoint tag name exhausted retries".into()))
 }
 
-/// Every name given by `checkpoint`, by the commit it was given to. The order
-/// within one commit follows the tag names, which are timestamps.
+/// Every name given by `checkpoint`, by the commit it was given to, newest
+/// first. Sorted here because git lists packed tags apart from loose ones; the
+/// tag names are timestamps.
 fn checkpoint_names(repo: &Repository) -> HashMap<git2::Oid, Vec<String>> {
     let mut names: HashMap<git2::Oid, Vec<String>> = HashMap::new();
     let Ok(refs) = repo.references_glob("refs/tags/marvelous/checkpoint-*") else {
         return names;
     };
-    for tag in refs.flatten() {
+    let mut tags: Vec<git2::Reference> = refs.flatten().collect();
+    tags.sort_by(|a, b| b.name_bytes().cmp(a.name_bytes()));
+    for tag in tags {
         let Ok(commit) = tag.peel_to_commit() else { continue };
         let Ok(annotated) = tag.peel_to_tag() else { continue };
         let name = annotated.message().unwrap_or("").trim();
         if !name.is_empty() {
-            names.entry(commit.id()).or_default().insert(0, name.to_string());
+            names.entry(commit.id()).or_default().push(name.to_string());
         }
     }
     names
@@ -331,6 +340,8 @@ fn log_entry(commit: &git2::Commit, names: Vec<String>) -> GitLogEntry {
             .unwrap_or_default(),
         auto_message: is_auto_message(commit),
         names,
+        continues_older: true,
+        deleted: false,
     }
 }
 
@@ -358,16 +369,20 @@ fn log(
     // touch this file. What it names here is the content the file had then, so
     // it waits for the version that wrote that content.
     let mut waiting: Vec<(git2::Oid, String)> = Vec::new();
-    let mut entries = Vec::new();
+    // What the file held just before the last entry pushed.
+    let mut started_from: Option<git2::Oid> = None;
+    let mut entries: Vec<GitLogEntry> = Vec::new();
     for oid in revwalk {
         if entries.len() >= limit {
             break;
         }
         let commit = repo.find_commit(oid.map_err(git_err)?).map_err(git_err)?;
         let mut here = names.remove(&commit.id()).unwrap_or_default();
+        let mut deleted = false;
         if let Some(rel_path) = rel_path {
+            let blob = blob_at(&commit, rel_path);
             if !here.is_empty() {
-                if let Some(blob) = blob_at(&commit, rel_path) {
+                if let Some(blob) = blob {
                     waiting.extend(here.drain(..).map(|name| (blob, name)));
                 }
                 here.clear();
@@ -375,18 +390,22 @@ fn log(
             if !commit_touches_file(&commit, rel_path) {
                 continue;
             }
-            if !waiting.is_empty() {
-                let blob = blob_at(&commit, rel_path);
-                waiting.retain(|(wanted, name)| {
-                    let found = Some(*wanted) == blob;
-                    if found {
-                        here.push(name.clone());
-                    }
-                    !found
-                });
+            waiting.retain(|(wanted, name)| {
+                let found = Some(*wanted) == blob;
+                if found {
+                    here.push(name.clone());
+                }
+                !found
+            });
+            if let Some(newer) = entries.last_mut() {
+                newer.continues_older = started_from == blob;
             }
+            // The first parent, because that is what a version's own change is
+            // measured from (file_diff_range).
+            started_from = commit.parent(0).ok().and_then(|p| blob_at(&p, rel_path));
+            deleted = blob.is_none();
         }
-        entries.push(log_entry(&commit, here));
+        entries.push(GitLogEntry { deleted, ..log_entry(&commit, here) });
     }
     Ok(entries)
 }
@@ -474,6 +493,41 @@ pub fn file_diff_range(
         .diff_tree_to_tree(before.as_ref(), Some(&after), Some(&mut opts))
         .map_err(git_err)?;
     print_file_diff(&diff, &rel_path)
+}
+
+/// Whether the file on disk holds text that no version in this branch's history
+/// holds, which overwriting it would destroy. Written by "Just save", or by an
+/// agent nobody has committed for yet.
+pub fn has_unrecorded_text(repo: &Repository, file_path: &str) -> Result<bool, AppError> {
+    let bytes = match fs::read(file_path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    // Hashed in memory, as it is and as autocrlf would store it. Asking git to
+    // filter the file would write an object into the repository.
+    let hash = |b: &[u8]| git2::Oid::hash_object(git2::ObjectType::Blob, b).map_err(git_err);
+    let mut unix = Vec::with_capacity(bytes.len());
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'\r' || bytes.get(i + 1) != Some(&b'\n') {
+            unix.push(b);
+        }
+    }
+    let on_disk = [Some(hash(&bytes)?), Some(hash(&unix)?)];
+
+    if repo.head().is_err() {
+        return Ok(true);
+    }
+    let rel_path = make_relative(file_path, &repo_root(repo)?);
+    let mut revwalk = repo.revwalk().map_err(git_err)?;
+    revwalk.push_head().map_err(git_err)?;
+    for oid in revwalk {
+        let commit = repo.find_commit(oid.map_err(git_err)?).map_err(git_err)?;
+        if on_disk.contains(&blob_at(&commit, &rel_path)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Revert a file to its state at a given commit (writes to disk; records a
@@ -722,6 +776,91 @@ mod tests {
 
         let repo: Vec<usize> = repo_log(&r.repo, 10).unwrap().iter().map(|e| e.names.len()).collect();
         assert_eq!(repo, [2, 0, 1, 0, 0]);
+    }
+
+    /// A commit on explicit parents, without touching HEAD or the disk.
+    fn commit_on(repo: &Repository, files: &[(&str, &str)], parents: &[git2::Oid], secs: i64) -> git2::Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        for (name, text) in files {
+            builder.insert(name, repo.blob(text.as_bytes()).unwrap(), 0o100_644).unwrap();
+        }
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let sig = Signature::new("Sam", "sam@example.com", &git2::Time::new(secs, 0)).unwrap();
+        let parents: Vec<_> = parents.iter().map(|p| repo.find_commit(*p).unwrap()).collect();
+        repo.commit(None, &sig, &sig, "edit", &tree, &parents.iter().collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn versions_on_interleaved_branches_do_not_claim_to_follow_each_other() {
+        let r = TempRepo::new();
+        let t = 1_700_000_000;
+        let base = commit_on(&r.repo, &[("a.md", "base\n")], &[], t);
+        let main1 = commit_on(&r.repo, &[("a.md", "base\nmain\n")], &[base], t + 60);
+        let side1 = commit_on(&r.repo, &[("a.md", "side\nbase\n")], &[base], t + 120);
+        let merge = commit_on(&r.repo, &[("a.md", "side\nbase\nmain\n")], &[main1, side1], t + 180);
+        let after = commit_on(&r.repo, &[("a.md", "side\nbase\nmain\nend\n")], &[merge], t + 240);
+        r.repo.reference("refs/heads/work", after, true, "test").unwrap();
+        r.repo.set_head("refs/heads/work").unwrap();
+
+        let log = file_log(&r.repo, &r.path("a.md"), 10).unwrap();
+        assert_eq!(log.len(), 5);
+        assert!(log[0].continues_older, "a plain edit after the merge follows it");
+        // Wherever a pair claims to follow on, the range must be exactly the
+        // two versions' own changes: nothing removed that neither removed.
+        for pair in log.windows(2).filter(|p| p[0].continues_older) {
+            let range = file_diff_range(&r.repo, &r.path("a.md"), &pair[1].hash, &pair[0].hash).unwrap();
+            assert!(!range.lines().any(|l| l.starts_with('-')), "{range}");
+        }
+        let follows: Vec<bool> = log.iter().map(|e| e.continues_older).collect();
+        assert!(follows[..4].contains(&false), "{follows:?}");
+    }
+
+    #[test]
+    fn a_deletion_is_marked_and_a_straight_history_follows_on_through_it() {
+        let r = TempRepo::new();
+        r.save("a.md", "1", None);
+        fs::remove_file(r.dir.path().join("a.md")).unwrap();
+        auto_commit(&r.repo, &r.path("a.md"), "delete", None).unwrap();
+        r.save("a.md", "2", None);
+        let log = file_log(&r.repo, &r.path("a.md"), 10).unwrap();
+        assert_eq!(log.iter().map(|e| e.deleted).collect::<Vec<_>>(), [false, true, false]);
+        assert!(log.iter().all(|e| e.continues_older));
+    }
+
+    #[test]
+    fn names_stay_newest_first_when_git_packs_the_older_tag() {
+        let r = TempRepo::new();
+        r.save("a.md", "1", None);
+        let head = r.repo.head().unwrap().peel_to_commit().unwrap();
+        let sig = signature().unwrap();
+        let tag = |stamp: &str, name: &str| {
+            let tag = format!("marvelous/checkpoint-{stamp}");
+            r.repo.tag(&tag, head.as_object(), &sig, name, false).unwrap().to_string()
+        };
+        let old = tag("20260101-000000", "Older");
+        tag("20260102-000000", "Newer");
+        let git = r.repo.path();
+        fs::write(git.join("packed-refs"), format!("# pack-refs with: peeled fully-peeled sorted \n{old} refs/tags/marvelous/checkpoint-20260101-000000\n^{}\n", head.id())).unwrap();
+        fs::remove_file(git.join("refs/tags/marvelous/checkpoint-20260101-000000")).unwrap();
+        let repo = Repository::open(git).unwrap();
+        assert_eq!(repo_log(&repo, 1).unwrap()[0].names, ["Newer", "Older"]);
+    }
+
+    #[test]
+    fn unrecorded_text_is_what_no_version_holds() {
+        let r = TempRepo::new();
+        let (path, file) = (r.path("a.md"), r.dir.path().join("a.md"));
+        r.save("a.md", "one\ntwo\n", None);
+        r.save("a.md", "three\n", None);
+        assert!(!has_unrecorded_text(&r.repo, &path).unwrap());
+        // Written by an agent, or with versions off.
+        fs::write(&file, "never committed\n").unwrap();
+        assert!(has_unrecorded_text(&r.repo, &path).unwrap());
+        // An older version put back is safe, whatever its line endings.
+        fs::write(&file, "one\r\ntwo\r\n").unwrap();
+        assert!(!has_unrecorded_text(&r.repo, &path).unwrap());
+        fs::remove_file(&file).unwrap();
+        assert!(!has_unrecorded_text(&r.repo, &path).unwrap());
     }
 
     #[test]

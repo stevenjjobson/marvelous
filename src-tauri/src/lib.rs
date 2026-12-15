@@ -96,6 +96,7 @@ pub fn run() {
             git_commands::git_file_history,
             git_commands::git_file_at_commit,
             git_commands::git_file_diff_range,
+            git_commands::git_has_unrecorded_text,
             git_commands::git_revert_file,
             config_commands::load_config,
             config_commands::save_config,

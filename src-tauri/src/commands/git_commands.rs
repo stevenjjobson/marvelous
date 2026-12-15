@@ -147,6 +147,16 @@ pub async fn git_file_diff_range(
     read_repo(state, move |repo| git::file_diff_range(repo, &path, &oldest, &newest)).await
 }
 
+/// Whether going back to another version would destroy text on disk that was
+/// never recorded. Asked before a revert.
+#[tauri::command]
+pub async fn git_has_unrecorded_text(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<bool, AppError> {
+    read_repo(state, move |repo| git::has_unrecorded_text(repo, &path)).await
+}
+
 /// `commit: false` = manual recording mode — revert the bytes on disk
 /// without writing a revert entry to history.
 #[tauri::command]

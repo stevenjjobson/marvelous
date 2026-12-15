@@ -135,6 +135,11 @@ export interface GitLogEntry {
   auto_message: boolean;
   /** What the user called this version ("Name this version" on closing). */
   names: string[];
+  /** One file's log: this version started from the next older one's text.
+   *  False where two branches interleave. */
+  continues_older: boolean;
+  /** One file's log: the version that removed the file. */
+  deleted: boolean;
 }
 
 /** Mirror of Rust CommitFileChange. */

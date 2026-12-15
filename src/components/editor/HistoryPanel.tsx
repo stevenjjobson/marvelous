@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ChevronDown, ChevronRight, Columns2, RotateCcw } from 'lucide-react';
 import { useDialogStore } from '../../stores/dialogStore';
@@ -14,6 +14,10 @@ import {
 import type { GitLogEntry } from '../../lib/types';
 
 const PAGE = 200;
+
+/** An entry's combined change is only true of versions that follow on from one
+ *  another, so interleaved branches stay apart however close in time. */
+const followsOn = (newer: GitLogEntry) => newer.continues_older;
 
 /**
  * One file's versions, grouped into stretches of work under day headings.
@@ -50,11 +54,15 @@ export function HistoryPanel({ filePath }: { filePath: string }) {
     return () => { live = false; };
   }, [filePath, limit, head, focusTick]);
 
-  const days = useMemo(() => groupHistory(log ?? []), [log]);
+  const days = useMemo(() => groupHistory(log ?? [], followsOn), [log]);
 
+  // Replies can land out of order; only the latest click may open a compare.
+  const latestCompare = useRef(0);
   const startCompare = async (version: GitLogEntry) => {
+    const request = ++latestCompare.current;
     try {
       const fromContent = await invoke<string>('git_file_at_commit', { path: filePath, commitHash: version.hash });
+      if (request !== latestCompare.current) return;
       // The tab can change while that loads, and EditorPane drops a compare
       // that is not for the active tab.
       if (useEditorStore.getState().activeTabPath !== filePath) return;
@@ -74,19 +82,25 @@ export function HistoryPanel({ filePath }: { filePath: string }) {
     }
   };
 
-  const askRevert = (version: GitLogEntry) => {
+  const askRevert = async (version: GitLogEntry) => {
     const record = shouldRecord(filePath);
+    // Saved, but in no version: written with versions off, or by an agent
+    // nobody has committed for. Git cannot bring that back. If the check
+    // itself fails, warn: a needless warning costs less than a lost page.
+    const unrecorded = await invoke<boolean>('git_has_unrecorded_text', { path: filePath }).catch(() => true);
+    if (useEditorStore.getState().activeTabPath !== filePath) return;
     const dirty = useEditorStore.getState().tabs.find((t) => t.path === filePath)?.dirty;
     useDialogStore.getState().ask({
       kind: 'confirm',
       title: `Go back to ${versionLabel(version)}?`,
       message: [
         `${basename(filePath)} will be replaced with that version.`,
+        unrecorded ? 'The text saved there now was never recorded as a version, and will be lost.' : '',
         dirty ? 'Your unsaved changes will be lost.' : '',
         record ? 'Going back is recorded as a new version.' : '',
       ].filter(Boolean).join(' '),
       confirmLabel: 'Revert',
-      danger: !!dirty,
+      danger: !!dirty || unrecorded,
       onConfirm: async () => {
         await invoke('git_revert_file', { path: filePath, commitHash: version.hash, commit: record });
         const content = await invoke<string>('read_file', { path: filePath });
@@ -98,7 +112,7 @@ export function HistoryPanel({ filePath }: { filePath: string }) {
 
   // While comparing, a click also moves the comparison.
   const follow = (version: GitLogEntry) => {
-    if (compare && compare.fromHash !== version.hash) void startCompare(version);
+    if (compare && !version.deleted && compare.fromHash !== version.hash) void startCompare(version);
   };
 
   if (log === null) {
@@ -114,7 +128,7 @@ export function HistoryPanel({ filePath }: { filePath: string }) {
       newest={newest}
       oldest={oldest}
       onCompare={() => void startCompare(newest)}
-      onRevert={() => askRevert(newest)}
+      onRevert={() => void askRevert(newest)}
     />
   );
 
@@ -262,14 +276,19 @@ function VersionDetails({ filePath, newest, oldest, onCompare, onRevert }: {
 
   return (
     <div className="py-1">
-      <div className="flex items-center gap-1 mb-1">
-        <button onClick={onCompare} title="Show this version beside the current one" className={button}>
-          <Columns2 size={8} /> Compare
-        </button>
-        <button onClick={onRevert} title="Go back to this version" className={button}>
-          <RotateCcw size={8} /> Revert
-        </button>
-      </div>
+      {newest.deleted ? (
+        // No text to compare with or go back to.
+        <p className="mb-1 text-[8px] italic text-[var(--color-text-muted)]">The file was deleted here.</p>
+      ) : (
+        <div className="flex items-center gap-1 mb-1">
+          <button onClick={onCompare} title="Show this version beside the current one" className={button}>
+            <Columns2 size={8} /> Compare
+          </button>
+          <button onClick={onRevert} title="Go back to this version" className={button}>
+            <RotateCcw size={8} /> Revert
+          </button>
+        </div>
+      )}
       {diff !== null && <DiffView diff={diff || '(no change to the text)'} />}
     </div>
   );
