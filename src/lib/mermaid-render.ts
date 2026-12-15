@@ -10,7 +10,52 @@
 // (Before this module existed, MarkdownEditor inline-copied the theme pick
 // specifically to avoid reaching into the statically-importing MermaidBlock.)
 
+import type { MermaidConfig } from 'mermaid';
+
 export type MermaidBucket = 'default' | 'dark';
+
+// Diagrams are laid out at the document's text size. mermaid's own default is
+// 16px in boxes padded to match, so a small flowchart drew larger than the
+// prose around it.
+//
+// The spacing has to shrink with the text: font size alone took a flowchart
+// from 590px tall to 542, because most of a diagram is fixed padding and gaps.
+// These are mermaid's defaults times 13/16, for the types whose layout is
+// spaced from config. Pie, gantt, journey and timeline draw to fixed sizes and
+// are left as they are.
+//
+// One fixed size, not the live editor zoom: it is baked into the SVG, so
+// tracking the zoom would re-render every diagram, and re-key every cached
+// height the minimap is drawn from, on each zoom step. Preview's zoom scales
+// the finished diagram along with everything else. A constant, so it needs no
+// place in the cache key.
+const DOC_TEXT_PX = 13;
+const MERMAID_TEXT_PX = 16;
+const fit = (px: number) => Math.round((px * DOC_TEXT_PX) / MERMAID_TEXT_PX);
+
+/** Built per call: mermaid keeps and merges into what it is handed. A diagram's
+ *  own front matter or init directive still overrides any of it. */
+function documentScale(): MermaidConfig {
+  const spacing = { nodeSpacing: fit(50), rankSpacing: fit(50) };
+  return {
+    // Two settings for one size: sequence diagrams read only the first, the
+    // rest only the second.
+    fontSize: DOC_TEXT_PX,
+    themeVariables: { fontSize: `${DOC_TEXT_PX}px` },
+    // wrappingWidth too, so labels break where they did before.
+    flowchart: { ...spacing, padding: fit(15), wrappingWidth: fit(200) },
+    class: spacing,
+    state: spacing,
+    er: {
+      nodeSpacing: fit(140), rankSpacing: fit(80), entityPadding: fit(15),
+      minEntityWidth: fit(100), minEntityHeight: fit(75),
+    },
+    sequence: {
+      width: fit(150), height: fit(65), actorMargin: fit(50), messageMargin: fit(35),
+      boxMargin: fit(10), noteMargin: fit(10), diagramMarginX: fit(50),
+    },
+  };
+}
 
 /** Theme names with a light background. Update when adding a light theme to
  *  src/themes/. */
@@ -68,7 +113,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 async function renderMermaidSvg(bucket: MermaidBucket, code: string): Promise<string> {
   const { default: mermaid } = await import('mermaid');
-  mermaid.initialize({ startOnLoad: false, theme: bucket, securityLevel: 'strict' });
+  mermaid.initialize({ ...documentScale(), startOnLoad: false, theme: bucket, securityLevel: 'strict' });
   const { svg } = await mermaid.render(`mermaid-${++counter}`, code);
   return svg;
 }
@@ -111,17 +156,27 @@ export function queueMermaidRender(bucket: MermaidBucket, code: string): Promise
 const heightCache = new Map<string, number>();
 
 /** Record a REAL measured height. Called after a render lands and the browser
- *  has laid it out. */
-export function recordMermaidHeight(bucket: MermaidBucket, code: string, px: number): void {
-  if (px > 0 && Number.isFinite(px)) heightCache.set(mermaidCacheKey(bucket, code), px);
+ *  has laid it out. Returns whether that changed what knownMermaidHeight
+ *  answers, so the caller knows there is something to announce. */
+export function recordMermaidHeight(bucket: MermaidBucket, code: string, px: number): boolean {
+  if (!(px > 0) || !Number.isFinite(px)) return false;
+  const before = knownMermaidHeight(bucket, code);
+  heightCache.set(mermaidCacheKey(bucket, code), px);
+  return before !== Math.round(px);
 }
 
-/** Mermaid emits `viewBox="0 0 W H"`; the SVG then scales to its container's
- *  width, so H is the height at full size and an upper bound below it. */
+/** What the live widget adds around the SVG: 8px of padding above and below on
+ *  the wrapper, and again on the panel (.cm-lp-mermaid-wrap, .cm-lp-mermaid). */
+const WIDGET_CHROME_PX = 32;
+
+/** Mermaid emits `viewBox="X Y W H"`; the SVG then scales to its container's
+ *  width, so H is the height at full size and an upper bound below it. X and Y
+ *  are 0 only for some types: sequence, git, mindmap, timeline and journey
+ *  diagrams all start elsewhere. */
 function svgIntrinsicHeight(svg: string): number | null {
-  const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+  const m = /viewBox="[-\d.]+ [-\d.]+ [\d.]+ ([\d.]+)"/.exec(svg);
   if (!m) return null;
-  const h = parseFloat(m[2]);
+  const h = parseFloat(m[1]);
   return Number.isFinite(h) && h > 0 ? h : null;
 }
 
@@ -145,7 +200,7 @@ export function knownMermaidHeight(bucket: MermaidBucket, code: string): number 
     const intrinsic = svgIntrinsicHeight(svg);
     // Clamped: a tall diagram scaled down to the pane's width does not occupy
     // its intrinsic height, and over-guessing is the failure mode that hurts.
-    if (intrinsic) return Math.round(Math.min(intrinsic, 640));
+    if (intrinsic) return Math.round(Math.min(intrinsic, 640)) + WIDGET_CHROME_PX;
   }
   return null;
 }

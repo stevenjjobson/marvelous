@@ -99,6 +99,13 @@ body {
   margin-inline: auto;
 }
 
+/* Inline diagrams are laid out at the document's 13px (lib/mermaid-render).
+   Expanding one is asking for it bigger, so the overlay draws the same SVG back
+   up at mermaid's own 16px. */
+.md-mermaid-expanded svg {
+  zoom: calc(16 / 13);
+}
+
 /* Standard scrollbar-color rather than ::-webkit-scrollbar pseudo-elements.
    Chromium does not reliably repaint those pseudo-elements when an ANCESTOR's
    :hover state changes, which left a table's horizontal thumb painted after the

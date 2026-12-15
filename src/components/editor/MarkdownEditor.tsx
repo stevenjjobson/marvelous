@@ -1806,8 +1806,22 @@ class MermaidWidget extends WidgetType {
       } catch { /* degrade to a plain static diagram */ }
     };
 
+    // The read phase is where the true height becomes knowable, so it is
+    // banked for estimatedHeight: every later mount of this diagram, on-screen
+    // or not, then starts from a fact. Announced when it is news, because the
+    // minimap folds its own layout from the same fact and hears nothing
+    // otherwise. The rebuild that follows keeps this DOM (eq), so it cannot
+    // come back round here.
+    const bankHeight = () => view.requestMeasure({
+      read: () => wrap.getBoundingClientRect().height,
+      write: (h: number) => { if (recordMermaidHeight(bucket, code, h)) announceLayoutFacts(view); },
+    });
+
     const cached = getCachedMermaidSvg(bucket, code);
-    if (cached) { layer.innerHTML = cached; wire(); return wrap; }
+    // Banked on this path too. The prewarm renders most diagrams before they
+    // are ever built, and what it knows is the SVG's own height, not the height
+    // it takes once scaled to this pane.
+    if (cached) { layer.innerHTML = cached; wire(); bankHeight(); return wrap; }
     layer.textContent = 'Rendering diagram…'; // placeholder until the queued render resolves
     // Queued behind any in-flight render so mermaid's single global renderer is
     // never driven concurrently; the queue survives a failure here.
@@ -1823,14 +1837,7 @@ class MermaidWidget extends WidgetType {
         // which has no geometry change to react to. Tables need none of this
         // because they build synchronously and are already the right height
         // when CM first measures them.
-        //
-        // The read phase is also where the true height becomes knowable, so it
-        // is banked for estimatedHeight — every later mount of this diagram,
-        // on-screen or not, then starts from a fact instead of a guess.
-        view.requestMeasure({
-          read: () => wrap.getBoundingClientRect().height,
-          write: (h: number) => recordMermaidHeight(bucket, code, h),
-        });
+        bankHeight();
       })
       .catch((err: unknown) => {
         // Replaces the whole panel, so a failed diagram carries no controls and

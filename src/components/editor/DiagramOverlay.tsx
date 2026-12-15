@@ -92,7 +92,7 @@ export function DiagramOverlay({ code, mermaidTheme }: { code: string; mermaidTh
           /* self-start, not stretched: pan/zoom measures this element, and a
              layer stretched to the viewport's fixed 88vh would report a tall
              diagram as fitting — no way to pan down to the rest of it. */
-          <div ref={layerRef} className="md-mermaid-layer self-start flex-1 min-w-0 p-6" />
+          <div ref={layerRef} className="md-mermaid-layer md-mermaid-expanded self-start flex-1 min-w-0 p-6" />
         )}
 
         <div className="absolute top-2 right-2 z-10 flex gap-1.5">
