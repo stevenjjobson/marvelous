@@ -115,7 +115,7 @@ function KeyboardShortcuts() {
         <Keyboard size={12} />
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 mb-1.5 z-30 w-[280px] p-3 flex flex-col gap-2.5 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl">
+        <div data-popup className="absolute bottom-full right-0 mb-1.5 z-30 w-[280px] p-3 flex flex-col gap-2.5 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl">
           {SHORTCUT_GROUPS.map((g) => (
             <div key={g.title} className="flex flex-col gap-1">
               <span className="text-[9px] uppercase tracking-wider text-[var(--color-text-muted)] font-medium">

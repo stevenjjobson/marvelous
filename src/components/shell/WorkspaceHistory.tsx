@@ -85,7 +85,7 @@ export function WorkspaceHistory() {
         <ChevronDown size={12} />
       </button>
       {open && (
-        <div className="absolute top-full right-0 mt-1.5 z-30 w-[320px] py-1 flex flex-col bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl">
+        <div data-popup className="absolute top-full right-0 mt-1.5 z-30 w-[320px] py-1 flex flex-col bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl">
           <span className="px-3 py-1 text-[9px] uppercase tracking-wider text-[var(--color-text-muted)] font-medium">
             Recent folders
           </span>

@@ -102,7 +102,8 @@ interface EditorState {
    *  running. Written by MarkdownEditor's tracker from CodeMirror's OWN search
    *  state — the same source as the minimap ticks and the in-document
    *  highlights, so a reader cannot be shown a count that disagrees with the
-   *  marks it is counting. `capped` means the walk stopped early. */
+   *  marks it is counting. In Preview, which mounts no editor, usePreviewFind
+   *  writes the page's own count. `capped` means the walk stopped early. */
   searchMatches: { count: number; capped: boolean } | null;
   /** The search now in force, or null. Published by the editor while its panel
    *  is open and kept when the editor unmounts, so a change of view carries it:

@@ -2252,14 +2252,16 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
   // Identity-checked clear on unmount: ResizablePanels remounts this editor on
   // every mode switch, so only null the shared ref if it's still ours.
   const viewRef = useRef<import('@codemirror/view').EditorView | null>(null);
+  // The same view as state, for the one effect that has to run again once it
+  // exists: a search result that opens the editor is waiting before it does.
+  const [readyView, setReadyView] = useState<EditorView | null>(null);
   useEffect(() => () => {
     if (viewRef.current) clearActiveEditorView(viewRef.current);
     // The match count belongs to a live search in a live editor. No update
     // listener fires once the view is gone, so without this the status bar
     // would keep reporting matches for a document that is no longer being
-    // searched — or shown at all. Unconditional: a mode switch remounts with a
-    // fresh EditorState, which has no panel, so null is the honest starting
-    // value there too.
+    // searched — or shown at all. Unconditional: after a mode switch the next
+    // editor counts afresh when it resumes the search.
     useEditorStore.getState().setSearchMatches(null);
   }, []);
 
@@ -2356,7 +2358,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       view.focus();
     }
     useEditorStore.getState().clearReveal();
-  }, [pendingReveal, activeTabPath, activeTab?.content]);
+  }, [pendingReveal, activeTabPath, activeTab?.content, readyView]);
 
   // Document language keyed by the active tab's extension. For yaml docs the
   // live-preview plugin set stays OFF even in Live mode — it's a markdown
@@ -2410,7 +2412,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
         value={activeTab.content}
         theme="none"
         extensions={extensions}
-        onCreateEditor={(view) => { viewRef.current = view; setActiveEditorView(view); resumeFind(view); }}
+        onCreateEditor={(view) => { viewRef.current = view; setActiveEditorView(view); resumeFind(view); setReadyView(view); }}
         readOnly={readOnly}
         editable={!readOnly}
         onChange={(value) => {

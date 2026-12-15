@@ -188,7 +188,7 @@ export function SavePanel({ tab }: { tab: EditorTab }) {
   return (
     <div
       ref={rootRef}
-      className="absolute top-10 right-2 z-20 w-[320px] flex flex-col gap-2.5 p-3 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl"
+      data-popup className="absolute top-10 right-2 z-20 w-[320px] flex flex-col gap-2.5 p-3 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-xl"
     >
       <div className="text-[12px] font-semibold text-[var(--color-text-primary)] truncate">
         Save {tab.title}

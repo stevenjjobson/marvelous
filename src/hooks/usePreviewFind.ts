@@ -61,11 +61,13 @@ export function usePreviewFind(scrollerRef: RefObject<HTMLElement | null>): void
 
   useEffect(() => {
     if (mode !== 'preview' || !find) return;
-    // Capture, so this sees a menu or dialog before Escape has closed it.
+    // Escape closes whatever is open on top first, and only then the search.
+    // Capture, so this looks before that thing has closed. Full-window ones are
+    // `fixed`; the panels that drop from a bar mark themselves data-popup.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
-      if (t?.closest?.('input, textarea') || document.querySelector('.fixed')) return;
+      if (t?.closest?.('input, textarea') || document.querySelector('.fixed, [data-popup]')) return;
       useEditorStore.getState().setLiveFind(null);
     };
     window.addEventListener('keydown', onKey, true);

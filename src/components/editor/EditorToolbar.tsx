@@ -60,7 +60,7 @@ function FontMenu() {
         <Type size={12} />
       </button>
       {open && (
-        <div className="absolute top-full right-0 mt-1 z-20 min-w-[210px] max-h-[280px] overflow-y-auto bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
+        <div data-popup className="absolute top-full right-0 mt-1 z-20 min-w-[210px] max-h-[280px] overflow-y-auto bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
           {EDITOR_FONTS.map((o, i) => {
             const active = (editorFont ?? null) === o.value;
             return (
@@ -315,7 +315,7 @@ export function EditorToolbar({
               <ChevronDown size={10} />
             </button>
             {modeMenuOpen && (
-              <div className="absolute top-full right-0 mt-1 z-20 min-w-[130px] bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
+              <div data-popup className="absolute top-full right-0 mt-1 z-20 min-w-[130px] bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
                 {DROPDOWN_MODES.map(({ mode, icon: Icon, label }) => {
                   const disabled = modeDisabledFor(docLanguage, mode);
                   const active = editorMode === mode;

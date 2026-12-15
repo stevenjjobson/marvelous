@@ -5,6 +5,9 @@
 // search in the text a reader sees and paints it with the CSS Custom Highlight
 // API, which colours ranges without touching the DOM react-markdown owns.
 
+import { EditorState } from '@codemirror/state';
+import { SearchQuery } from '@codemirror/search';
+
 /** A search as the editor's panel holds it. */
 export interface LiveFind {
   search: string;
@@ -21,42 +24,14 @@ export function sameFind(a: LiveFind | null, b: LiveFind | null): boolean {
     && a.regexp === b.regexp && a.wholeWord === b.wholeWord && a.literal === b.literal;
 }
 
-/** The search as a RegExp under CodeMirror's rules, or null when it can match
- *  nothing. One difference: a space in a plain search also matches a line
- *  break, because a wrapped source line reads as one line on the page. */
-export function findPattern(find: LiveFind): RegExp | null {
-  if (!find.search) return null;
-  let source = find.search;
-  if (!find.regexp) {
-    if (!find.literal) {
-      source = source.replace(/\\([nrt\\])/g, (_, c: string) =>
-        c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : '\\');
-    }
-    source = source.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/ /g, '[ \\n]');
-  }
-  try {
-    return new RegExp(source, find.caseSensitive ? 'gmu' : 'gimu');
-  } catch {
-    return null;
-  }
-}
-
-const WORD = /[\p{L}\p{N}_]/u;
-
-/** Both ends of the match sit at a word boundary. */
-function isWholeWord(text: string, from: number, to: number): boolean {
-  const word = (i: number) => i >= 0 && i < text.length && WORD.test(text[i]);
-  return !(word(from - 1) && word(from)) && !(word(to - 1) && word(to));
-}
-
-/** Every match in one run of text, as [from, to] pairs. */
-export function findInText(text: string, pattern: RegExp, wholeWord: boolean): [number, number][] {
+/** Every match in one run of text, as [from, to] pairs. CodeMirror does the
+ *  searching, so the page marks exactly what the editor would. */
+export function findInText(text: string, query: SearchQuery): [number, number][] {
   const out: [number, number][] = [];
-  pattern.lastIndex = 0;
-  for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
-    const to = m.index + m[0].length;
-    if (to === m.index) { pattern.lastIndex++; continue; }
-    if (!wholeWord || isWholeWord(text, m.index, to)) out.push([m.index, to]);
+  const cursor = query.getCursor(EditorState.create({ doc: text })) as Iterator<{ from: number; to: number }>;
+  for (let step = cursor.next(); !step.done; step = cursor.next()) {
+    const { from, to } = step.value;
+    if (from !== to) out.push([from, to]); // a regexp can match nothing at all
   }
   return out;
 }
@@ -74,8 +49,8 @@ export const RENDERED_MATCH_CAP = 5000;
 /** Every match under `root`, in reading order. */
 export function findInRendered(root: Element, find: LiveFind): { ranges: Range[]; capped: boolean } {
   const ranges: Range[] = [];
-  const pattern = findPattern(find);
-  if (!pattern) return { ranges, capped: false };
+  const query = new SearchQuery(find);
+  if (!query.valid) return { ranges, capped: false };
 
   let nodes: Text[] = [];
   let block: Element | null = null;
@@ -85,8 +60,11 @@ export function findInRendered(root: Element, find: LiveFind): { ranges: Range[]
     const starts: number[] = [];
     let text = '';
     for (const n of nodes) { starts.push(text.length); text += n.data; }
+    // A wrapped source line reads as one line on the page, so there a line
+    // break is a space. In a code block it is a line break.
+    if (!block?.closest('pre')) text = text.replace(/\n/g, ' ');
     let i = 0;
-    for (const [from, to] of findInText(text, pattern, find.wholeWord)) {
+    for (const [from, to] of findInText(text, query)) {
       if (ranges.length >= RENDERED_MATCH_CAP) { capped = true; break; }
       while (i + 1 < nodes.length && starts[i + 1] <= from) i++;
       let j = i;
