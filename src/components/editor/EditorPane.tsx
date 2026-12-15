@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
 import { openSearchPanel } from '@codemirror/search';
+import { usePreviewFind } from '../../hooks/usePreviewFind';
 
 
 export function EditorPane() {
@@ -306,6 +307,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
   // shared ref); preview scroller = the overflow-auto wrapper below. A re-entry
   // guard stops the A→B→A feedback loop. Phase 14.3 Track 5b.
   const previewScrollerRef = useRef<HTMLDivElement | null>(null);
+  usePreviewFind(previewScrollerRef);
   const [scrollLock, setScrollLock] = useState(false);
   const syncingRef = useRef(false);
 

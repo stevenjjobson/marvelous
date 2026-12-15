@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, PanelLeftClose, PanelLeftOpen, Save as SaveIcon, Search } from 'lucide-react';
+import { Keyboard, PanelLeftClose, PanelLeftOpen, Save as SaveIcon, Search, X } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
 import { codeLanguageDescriptionForPath } from '../editor/MarkdownEditor';
@@ -151,6 +151,7 @@ export function StatusBar() {
   const cursor = useEditorStore((s) => s.cursor);
   const searchMatches = useEditorStore((s) => s.searchMatches);
   const editorMode = useEditorStore((s) => s.editorMode);
+  const liveFind = useEditorStore((s) => s.liveFind);
   const lastSearch = useAppStore((s) => s.lastSearch);
   // A query of nothing but spaces is a legitimate search but not a legible
   // label, so the chip keys on what would actually render.
@@ -246,6 +247,18 @@ export function StatusBar() {
                   {compact(searchMatches.count)}{searchMatches.capped ? '+' : ''}{' '}
                   {searchMatches.count === 1 && !searchMatches.capped ? 'match' : 'matches'}
                 </span>
+              )}
+              {/* Preview has no search panel to say what is highlighted, or to
+                  end it with. */}
+              {searchMatches && liveFind && editorMode === 'preview' && (
+                <button
+                  onClick={() => useEditorStore.getState().setLiveFind(null)}
+                  title={`Stop highlighting “${liveFind.search}” (Esc)`}
+                  className="flex items-center gap-1 min-w-0 max-w-[200px] -ml-2 text-[var(--color-warning)] hover:text-[var(--color-text-primary)] cursor-pointer"
+                >
+                  <span className="truncate">for “{liveFind.search}”</span>
+                  <X size={10} className="shrink-0" />
+                </button>
               )}
             </>
           )}

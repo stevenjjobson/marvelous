@@ -6,6 +6,7 @@ import { EditorView, Decoration, type DecorationSet, WidgetType, hoverTooltip, g
 import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { search, SearchQuery, setSearchQuery, openSearchPanel, searchPanelOpen, getSearchQuery } from '@codemirror/search';
+import type { LiveFind } from '../../lib/rendered-find';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree, foldable, foldedRanges, foldEffect, unfoldEffect, codeFolding } from '@codemirror/language';
 import { layoutMinimap, layoutFactsEffect, MINIMAP_MODES, type MinimapMode } from './minimap';
 import { tags as t } from '@lezer/highlight';
@@ -820,6 +821,35 @@ function countSearchMatches(state: EditorState): { count: number; capped: boolea
   }
 }
 
+/** The panel's search, for the surfaces that are not this editor. */
+function publishedFind(state: EditorState): LiveFind | null {
+  if (!searchPanelOpen(state)) return null;
+  const q = getSearchQuery(state);
+  if (!q.search || !q.valid) return null;
+  return {
+    search: q.search,
+    caseSensitive: q.caseSensitive,
+    regexp: q.regexp,
+    wholeWord: q.wholeWord,
+    literal: q.literal,
+  };
+}
+
+/** Open a new editor's panel on the search the last one held. Changing view
+ *  replaces the editor, and the search used to go with it. Focus stays where it
+ *  was: nobody asked to type in the panel. */
+function resumeFind(view: EditorView): void {
+  const find = useEditorStore.getState().liveFind;
+  if (!find) return;
+  const focused = document.activeElement;
+  view.dispatch({ effects: setSearchQuery.of(new SearchQuery(find)) });
+  openSearchPanel(view);
+  const now = document.activeElement;
+  if (now === focused || !(now instanceof HTMLElement) || !view.dom.contains(now)) return;
+  now.blur();
+  if (focused instanceof HTMLElement) focused.focus();
+}
+
 let searchCountTimer: number | null = null;
 const searchCountTracker = EditorView.updateListener.of((u) => {
   let queryChanged = false;
@@ -829,6 +859,7 @@ const searchCountTracker = EditorView.updateListener.of((u) => {
   const was = searchPanelOpen(u.startState);
   const is = searchPanelOpen(u.state);
   if (!u.docChanged && was === is && !queryChanged) return;
+  if (was !== is || queryChanged) useEditorStore.getState().setLiveFind(publishedFind(u.state));
 
   // Counting walks the WHOLE document, so typing with the panel open would
   // re-walk it on every keystroke. Opening the panel or changing the query
@@ -2379,7 +2410,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
         value={activeTab.content}
         theme="none"
         extensions={extensions}
-        onCreateEditor={(view) => { viewRef.current = view; setActiveEditorView(view); }}
+        onCreateEditor={(view) => { viewRef.current = view; setActiveEditorView(view); resumeFind(view); }}
         readOnly={readOnly}
         editable={!readOnly}
         onChange={(value) => {

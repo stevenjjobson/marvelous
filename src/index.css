@@ -144,3 +144,9 @@ body {
   background: var(--color-accent-muted);
   color: var(--color-text-primary);
 }
+
+/* The current search, in the rendered page (lib/rendered-find). The editor's
+   own matches use the same accent. */
+::highlight(preview-match) {
+  background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}

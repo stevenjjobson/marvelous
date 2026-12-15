@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { sameFind, type LiveFind } from '../lib/rendered-find';
 import { stripDfdLayers } from '../lib/dfd';
 import { basename } from '../lib/path';
 import type { EditorMode, EditorTab } from '../lib/types';
@@ -103,6 +104,12 @@ interface EditorState {
    *  highlights, so a reader cannot be shown a count that disagrees with the
    *  marks it is counting. `capped` means the walk stopped early. */
   searchMatches: { count: number; capped: boolean } | null;
+  /** The search now in force, or null. Published by the editor while its panel
+   *  is open and kept when the editor unmounts, so a change of view carries it:
+   *  Preview and Split highlight it in the page, and the next editor opens its
+   *  panel on it. One for the app, not one per tab, because the editor itself
+   *  keeps its panel and query when you switch tabs. */
+  liveFind: LiveFind | null;
   compareState: CompareState | null;
   /** Pre-transfer snapshots, keyed by tab path. Written on the FIRST
    *  hunk-apply of a compare session (slot existence IS the first-apply
@@ -154,6 +161,7 @@ interface EditorState {
   setEditorTopLine: (line: number) => void;
   setCursor: (cursor: { line: number; col: number; selected: number } | null) => void;
   setSearchMatches: (matches: { count: number; capped: boolean } | null) => void;
+  setLiveFind: (find: LiveFind | null) => void;
   setCompareState: (state: CompareState | null) => void;
   clearCompare: () => void;
   /** Re-point an open tab after its file was renamed or moved. */
@@ -206,6 +214,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   editorTopLine: 0,
   cursor: null,
   searchMatches: null,
+  liveFind: null,
   compareState: null,
   preTransferSnapshots: {},
   savePanelOpen: false,
@@ -250,6 +259,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         tabs: newTabs,
         activeTabPath: newActive,
         preTransferSnapshots: dropSnapshot(state.preTransferSnapshots, path),
+        // Closing the last file ends the search with it.
+        ...(newTabs.length === 0 ? { liveFind: null } : {}),
         ...modeOverrideFor(newActive, state.editorMode),
       };
     });
@@ -382,6 +393,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setEditorTopLine: (line) => set({ editorTopLine: line }),
   setCursor: (cursor) => set({ cursor }),
   setSearchMatches: (matches) => set({ searchMatches: matches }),
+  setLiveFind: (find) => set((s) => (sameFind(s.liveFind, find) ? {} : { liveFind: find })),
   setCompareState: (state) => set({ compareState: state }),
   // Closing the compare session ends the restore affordance's lifetime —
   // the snapshot goes with it (v1 undo ruling: scoped to the session).
