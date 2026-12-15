@@ -159,7 +159,9 @@ let pinRefreshQueued = false;
 // Walks run off the main thread and can finish out of order, so only the
 // newest may write. A workspace switch counts as newer by calling refreshTree.
 let treeWalkId = 0;
-let explorerListId = 0;
+// Per folder, not one counter: a refresh limited to the workspace must not
+// orphan a slow listing still on its way for a folder outside it.
+const explorerListIds = new Map<string, number>();
 
 function persistFavorites(favorites: string[]) {
   void persistConfigPatch({ favorites });
@@ -345,12 +347,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (shown.length < cached.length) {
       set({ explorerChildren: Object.fromEntries(shown.map((dir) => [dir, explorerChildren[dir]])) });
     }
-    const id = ++explorerListId;
     for (const dir of within ? shown.filter((d) => isInside(d, within)) : shown) {
       // Each folder lands on its own, so one slow drive cannot hold up the rest.
+      const id = (explorerListIds.get(dir) ?? 0) + 1;
+      explorerListIds.set(dir, id);
       invoke<DirEntry[]>('list_dir', { path: dir })
         .then((entries) => {
-          if (id !== explorerListId) return;
+          if (explorerListIds.get(dir) !== id) return;
           set((s) => {
             const old = s.explorerChildren[dir];
             // Gone from the cache means collapsed and forgotten meanwhile.
@@ -414,8 +417,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   // Hydration path (main.tsx reads config.favorites) — no persist echo.
   // Clearing the children cache alongside the expansion set makes this a
   // refresh as well as a collapse: every folder re-reads from disk on its next
-  // expand, which is the only way to see what an agent wrote while the tree
-  // was sitting open. The home listing is kept so the tree does not blank out.
+  // expand. The home listing is kept so the tree does not blank out.
   // Ancestors are derived by walking UP the path string rather than rebuilt
   // from the root downward: the tree's node paths come from the Rust walker,
   // and a reconstructed path that differs by a separator or by case would not

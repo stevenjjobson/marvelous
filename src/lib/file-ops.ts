@@ -1,10 +1,11 @@
 // Frontend half of the file operations: invoke the command, then bring the
 // app's own state back in line with what just happened on disk.
 //
-// Nothing here self-refreshes. The trees, the git badge and the pin monitors
-// all have to be told, and the tab holding a renamed file has to be re-keyed
-// or it keeps pointing at a path that no longer exists — where save_file now
-// fails rather than recreating the folder underneath it.
+// The git badge and the pin monitors have to be told. The trees would catch up
+// on their own (lib/tree-watcher), but not before the next line runs, and a
+// folder outside the workspace not until focus. The tab holding a renamed file
+// has to be re-keyed or it keeps pointing at a path that no longer exists,
+// where save_file now fails rather than recreating the folder underneath it.
 //
 // Every path change reaching this module is a SINGLE path. Folders cannot be
 // moved or deleted, and can only be renamed while empty, so no operation ever
@@ -19,7 +20,8 @@ import { isInside } from './path';
 import { resolveRecordingMode } from './recording';
 
 /** Bring the trees and the git surfaces back in line. Called after every
- *  operation — none of these refresh themselves. */
+ *  operation, so callers can rely on the workspace tree being current when it
+ *  returns. The Explorer follows without being waited for. */
 async function refreshAfter(path: string): Promise<void> {
   const ws = useWorkspaceStore.getState();
   ws.refreshExplorer();
