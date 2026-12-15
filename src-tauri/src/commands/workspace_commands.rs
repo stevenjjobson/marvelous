@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::State;
 
+use crate::commands::off_main;
 use crate::error::AppError;
 use crate::git;
 use crate::state::AppState;
@@ -151,17 +152,6 @@ fn walk(dir: &Path, depth: usize) -> Vec<FileNode> {
     files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     dirs.extend(files);
     dirs
-}
-
-/// Run a directory listing off the main thread. These are triggered by the
-/// tree watcher and by window focus as well as by clicks, so a slow disk must
-/// not be able to freeze the window from the background.
-async fn off_main<T: Send + 'static>(
-    job: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, AppError> {
-    tauri::async_runtime::spawn_blocking(job)
-        .await
-        .map_err(|e| AppError::Config(format!("listing task failed: {e}")))
 }
 
 /// Recursive tree of displayable files under the workspace.

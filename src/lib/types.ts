@@ -108,6 +108,8 @@ export interface GitStatus {
   repo_root: string;
   /** Linked `git worktree` checkout — saves land on ITS branch. */
   is_worktree: boolean;
+  /** Current commit, null before the first one. */
+  head: string | null;
 }
 
 /** Mirror of Rust CommitOutcome — the honest result of a versioned save.
@@ -129,6 +131,8 @@ export interface GitLogEntry {
   message: string;
   author: string;
   timestamp: string;
+  /** Marvelous worded the message itself ("Update notes.md"). */
+  auto_message: boolean;
 }
 
 /** Mirror of Rust CommitFileChange. */

@@ -5,6 +5,7 @@
 
 use tauri::State;
 
+use crate::commands::off_main;
 use crate::error::AppError;
 use crate::git::{self, CommitDetails, CommitOutcome, GitLogEntry, GitStatus};
 use crate::state::AppState;
@@ -88,71 +89,62 @@ pub fn git_checkpoint(
     }
 }
 
-/// Repo-wide commit log for the header badge's history dropdown.
+/// Run one read against the workspace's repository, off the main thread. A
+/// history lookup walks every commit: 200-500 ms on a 7,000-commit repo.
+async fn read_repo<T: Send + 'static>(
+    state: State<'_, AppState>,
+    read: impl FnOnce(&git2::Repository) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    let ws = state.workspace_path()?;
+    off_main(move || read(&git::open_repo(&ws)?)).await?
+}
+
+/// Repo-wide commit log for the repository history overlay.
 #[tauri::command]
-pub fn git_repo_log(
-    state: State<AppState>,
+pub async fn git_repo_log(
+    state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<GitLogEntry>, AppError> {
-    let ws = state.workspace_path()?;
-    let repo = git::open_repo(&ws)?;
-    git::repo_log(&repo, limit.unwrap_or(30))
+    read_repo(state, move |repo| git::repo_log(repo, limit.unwrap_or(30))).await
 }
 
 /// Full details (subject, body, files with +/- stats) for one commit.
 #[tauri::command]
-pub fn git_commit_details(
-    state: State<AppState>,
+pub async fn git_commit_details(
+    state: State<'_, AppState>,
     commit_hash: String,
 ) -> Result<CommitDetails, AppError> {
-    let ws = state.workspace_path()?;
-    let repo = git::open_repo(&ws)?;
-    git::commit_details(&repo, &commit_hash)
+    read_repo(state, move |repo| git::commit_details(repo, &commit_hash)).await
 }
 
 #[tauri::command]
-pub fn git_file_history(
-    state: State<AppState>,
+pub async fn git_file_history(
+    state: State<'_, AppState>,
     path: String,
     limit: Option<usize>,
 ) -> Result<Vec<GitLogEntry>, AppError> {
-    let ws = state.workspace_path()?;
-    let repo = git::open_repo(&ws)?;
-    git::file_log(&repo, &path, limit.unwrap_or(50))
+    read_repo(state, move |repo| git::file_log(repo, &path, limit.unwrap_or(50))).await
 }
 
 #[tauri::command]
-pub fn git_file_at_commit(
-    state: State<AppState>,
+pub async fn git_file_at_commit(
+    state: State<'_, AppState>,
     path: String,
     commit_hash: String,
 ) -> Result<String, AppError> {
-    let ws = state.workspace_path()?;
-    let repo = git::open_repo(&ws)?;
-    git::file_content_at_commit(&repo, &path, &commit_hash)
+    read_repo(state, move |repo| git::file_content_at_commit(repo, &path, &commit_hash)).await
 }
 
+/// What a run of versions changed in one file, `oldest` and `newest` included.
+/// Pass the same hash twice for a single version.
 #[tauri::command]
-pub fn git_file_diff(
-    state: State<AppState>,
+pub async fn git_file_diff_range(
+    state: State<'_, AppState>,
     path: String,
-    commit_hash: String,
+    oldest: String,
+    newest: String,
 ) -> Result<String, AppError> {
-    let ws = state.workspace_path()?;
-    let repo = git::open_repo(&ws)?;
-    git::file_diff_at_commit(&repo, &path, &commit_hash)
-}
-
-#[tauri::command]
-pub fn git_diff_between(
-    state: State<AppState>,
-    path: String,
-    from_hash: String,
-    to_hash: String,
-) -> Result<String, AppError> {
-    let ws = state.workspace_path()?;
-    let repo = git::open_repo(&ws)?;
-    git::file_diff_between_commits(&repo, &path, &from_hash, &to_hash)
+    read_repo(state, move |repo| git::file_diff_range(repo, &path, &oldest, &newest)).await
 }
 
 /// `commit: false` = manual recording mode — revert the bytes on disk

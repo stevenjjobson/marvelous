@@ -190,7 +190,7 @@ function HistoryPanel({ filePath }: { filePath: string }) {
         // disk snapshot that lies when the tab is dirty.
         const [fromContent, diff] = await Promise.all([
           invoke<string>('git_file_at_commit', { path: filePath, commitHash: hash }),
-          invoke<string>('git_file_diff', { path: filePath, commitHash: hash })
+          invoke<string>('git_file_diff_range', { path: filePath, oldest: hash, newest: hash })
             .catch(() => '(diff unavailable)'),
         ]);
         const commit = commits.find((c) => c.hash === hash);
@@ -215,7 +215,7 @@ function HistoryPanel({ filePath }: { filePath: string }) {
       return;
     }
     try {
-      const diff = await invoke<string>('git_file_diff', { path: filePath, commitHash: hash });
+      const diff = await invoke<string>('git_file_diff_range', { path: filePath, oldest: hash, newest: hash });
       setSelectedDiff({ hash, diff });
     } catch {
       setSelectedDiff({ hash, diff: '(diff unavailable)' });

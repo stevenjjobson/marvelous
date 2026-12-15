@@ -34,6 +34,9 @@ pub struct GitStatus {
     /// True when the repo is a linked `git worktree` checkout — saves land
     /// on that worktree's branch, and the UI surfaces this.
     pub is_worktree: bool,
+    /// Hash of the current commit, None before the first one. The history
+    /// views reload when it changes, whoever made the commit.
+    pub head: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -43,6 +46,10 @@ pub struct GitLogEntry {
     pub message: String,
     pub author: String,
     pub timestamp: String,
+    /// True when Marvelous worded the message itself ("Update notes.md"),
+    /// false for a typed note or anyone else's commit. The history views show
+    /// the message only when it says something.
+    pub auto_message: bool,
 }
 
 fn repo_root(repo: &Repository) -> Result<PathBuf, AppError> {
@@ -58,13 +65,45 @@ fn make_relative(file_path: &str, root: &Path) -> String {
     rel.to_string_lossy().replace('\\', "/")
 }
 
+/// Ends the email of every commit Marvelous makes.
+const SIGNATURE_DOMAIN: &str = "@marvelous";
+
+/// The message for a save nobody annotated. `is_auto_message` recognises what
+/// this writes, so the two have to change together.
+fn auto_message(action: &str, rel_path: &str) -> String {
+    let verb = match action {
+        "create" => "Create",
+        "delete" => "Delete",
+        "revert" => "Revert",
+        _ => "Update",
+    };
+    format!("{verb} {rel_path}")
+}
+
+/// Whether `auto_message` wrote this commit's message. A typed note can start
+/// with the same verb ("Update the intro"), so what follows must also be a path
+/// in the commit, or in its parent for a deletion.
+fn is_auto_message(commit: &git2::Commit) -> bool {
+    if !commit.author().email().is_some_and(|e| e.ends_with(SIGNATURE_DOMAIN)) {
+        return false;
+    }
+    let Some((verb, rel_path)) = commit.message().and_then(|m| m.split_once(' ')) else {
+        return false;
+    };
+    let in_tree = |c: &git2::Commit| {
+        c.tree().is_ok_and(|t| t.get_path(Path::new(rel_path)).is_ok())
+    };
+    matches!(verb, "Create" | "Delete" | "Revert" | "Update")
+        && (in_tree(commit) || commit.parent(0).is_ok_and(|p| in_tree(&p)))
+}
+
 fn signature() -> Result<Signature<'static>, AppError> {
     let name = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "Marvelous".to_string());
     Signature::now(
         &name,
-        &format!("{}@marvelous", name.to_lowercase().replace(' ', ".")),
+        &format!("{}{}", name.to_lowercase().replace(' ', "."), SIGNATURE_DOMAIN),
     )
     .map_err(git_err)
 }
@@ -103,12 +142,7 @@ pub fn auto_commit(
 
     let message = match note.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => n.to_string(),
-        None => match action {
-            "create" => format!("Create {}", rel_path),
-            "delete" => format!("Delete {}", rel_path),
-            "revert" => format!("Revert {}", rel_path),
-            _ => format!("Update {}", rel_path),
-        },
+        None => auto_message(action, &rel_path),
     };
 
     let sig = signature()?;
@@ -261,42 +295,60 @@ fn commit_touches_file(commit: &git2::Commit, rel_path: &str) -> bool {
     false
 }
 
-/// Commit log for one file.
-pub fn file_log(repo: &Repository, file_path: &str, limit: usize) -> Result<Vec<GitLogEntry>, AppError> {
-    let root = repo_root(repo)?;
-    let rel_path = make_relative(file_path, &root);
-    let mut entries = Vec::new();
+fn log_entry(commit: &git2::Commit) -> GitLogEntry {
+    GitLogEntry {
+        hash: commit.id().to_string(),
+        short_hash: format!("{:.7}", commit.id()),
+        message: commit.message().unwrap_or("").trim().to_string(),
+        author: commit.author().name().unwrap_or("Unknown").to_string(),
+        timestamp: chrono::DateTime::from_timestamp(commit.time().seconds(), 0)
+            .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+            .unwrap_or_default(),
+        auto_message: is_auto_message(commit),
+    }
+}
 
+/// Newest-first log of the commits `keep` accepts. Empty before the first
+/// commit.
+fn log(
+    repo: &Repository,
+    limit: usize,
+    keep: impl Fn(&git2::Commit) -> bool,
+) -> Result<Vec<GitLogEntry>, AppError> {
+    if repo.is_empty().map_err(git_err)? || repo.head().is_err() {
+        return Ok(Vec::new());
+    }
     let mut revwalk = repo.revwalk().map_err(git_err)?;
     revwalk.push_head().map_err(git_err)?;
-    revwalk.set_sorting(git2::Sort::TIME).map_err(git_err)?;
+    // TOPOLOGICAL as well: by time alone, commits made in the same second (a
+    // rename makes two) can come out child-after-parent, and a range taken
+    // from that order would run backwards.
+    revwalk
+        .set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)
+        .map_err(git_err)?;
 
-    for oid_result in revwalk {
+    let mut entries = Vec::new();
+    for oid in revwalk {
         if entries.len() >= limit {
             break;
         }
-        let oid = oid_result.map_err(git_err)?;
-        let commit = repo.find_commit(oid).map_err(git_err)?;
-
-        if !commit_touches_file(&commit, &rel_path) {
-            continue;
+        let commit = repo.find_commit(oid.map_err(git_err)?).map_err(git_err)?;
+        if keep(&commit) {
+            entries.push(log_entry(&commit));
         }
-
-        let time = commit.time();
-        let timestamp = chrono::DateTime::from_timestamp(time.seconds(), 0)
-            .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-            .unwrap_or_default();
-
-        entries.push(GitLogEntry {
-            hash: oid.to_string(),
-            short_hash: format!("{:.7}", oid),
-            message: commit.message().unwrap_or("").to_string(),
-            author: commit.author().name().unwrap_or("Unknown").to_string(),
-            timestamp,
-        });
     }
-
     Ok(entries)
+}
+
+/// Commit log for one file.
+pub fn file_log(repo: &Repository, file_path: &str, limit: usize) -> Result<Vec<GitLogEntry>, AppError> {
+    let rel_path = make_relative(file_path, &repo_root(repo)?);
+    log(repo, limit, |commit| commit_touches_file(commit, &rel_path))
+}
+
+/// Repo-wide commit log, for the repository history overlay.
+pub fn repo_log(repo: &Repository, limit: usize) -> Result<Vec<GitLogEntry>, AppError> {
+    log(repo, limit, |_| true)
 }
 
 /// Full content of a file at a specific commit.
@@ -328,6 +380,10 @@ pub fn file_content_at_commit(
 fn print_file_diff(diff: &git2::Diff, rel_path: &str) -> Result<String, AppError> {
     let mut output = String::new();
     diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
+        // The "diff --git" and "index" header lines: nothing a reader needs.
+        if line.origin() == 'F' {
+            return true;
+        }
         let path = delta.new_file().path().unwrap_or(Path::new(""));
         if path.to_string_lossy() == rel_path || rel_path.is_empty() {
             let prefix = match line.origin() {
@@ -345,45 +401,28 @@ fn print_file_diff(diff: &git2::Diff, rel_path: &str) -> Result<String, AppError
     Ok(output)
 }
 
-/// Unified diff of a file at a commit vs its parent.
-pub fn file_diff_at_commit(
+/// What a run of versions changed in one file: from just before `oldest` to
+/// `newest`. The same hash twice is a single version's own change. `oldest`
+/// may be the repo's first commit, where there is nothing before it.
+pub fn file_diff_range(
     repo: &Repository,
     file_path: &str,
-    commit_hash: &str,
+    oldest: &str,
+    newest: &str,
 ) -> Result<String, AppError> {
-    let root = repo_root(repo)?;
-    let rel_path = make_relative(file_path, &root);
-    let oid = git2::Oid::from_str(commit_hash).map_err(git_err)?;
-    let commit = repo.find_commit(oid).map_err(git_err)?;
-    let tree = commit.tree().map_err(git_err)?;
+    let rel_path = make_relative(file_path, &repo_root(repo)?);
+    let find = |hash: &str| {
+        git2::Oid::from_str(hash).and_then(|oid| repo.find_commit(oid)).map_err(git_err)
+    };
+    let before = find(oldest)?.parent(0).ok().and_then(|p| p.tree().ok());
+    let after = find(newest)?.tree().map_err(git_err)?;
 
-    let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
-
+    // Only this path: two distant commits can differ in thousands of files.
+    let mut opts = git2::DiffOptions::new();
+    opts.pathspec(&rel_path).disable_pathspec_match(true);
     let diff = repo
-        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
+        .diff_tree_to_tree(before.as_ref(), Some(&after), Some(&mut opts))
         .map_err(git_err)?;
-
-    print_file_diff(&diff, &rel_path)
-}
-
-/// Diff a file between two arbitrary commits (version comparison).
-pub fn file_diff_between_commits(
-    repo: &Repository,
-    file_path: &str,
-    from_hash: &str,
-    to_hash: &str,
-) -> Result<String, AppError> {
-    let root = repo_root(repo)?;
-    let rel_path = make_relative(file_path, &root);
-    let from_oid = git2::Oid::from_str(from_hash).map_err(git_err)?;
-    let to_oid = git2::Oid::from_str(to_hash).map_err(git_err)?;
-    let from_tree = repo.find_commit(from_oid).map_err(git_err)?.tree().map_err(git_err)?;
-    let to_tree = repo.find_commit(to_oid).map_err(git_err)?.tree().map_err(git_err)?;
-
-    let diff = repo
-        .diff_tree_to_tree(Some(&from_tree), Some(&to_tree), None)
-        .map_err(git_err)?;
-
     print_file_diff(&diff, &rel_path)
 }
 
@@ -412,38 +451,6 @@ pub fn revert_file_to_commit(
         auto_commit(repo, file_path, "revert", None)?;
     }
     Ok(())
-}
-
-/// Repo-wide commit log (newest first), for the header badge's history
-/// dropdown. Same shape as file_log but without the per-file filter.
-pub fn repo_log(repo: &Repository, limit: usize) -> Result<Vec<GitLogEntry>, AppError> {
-    let mut entries = Vec::new();
-    let mut revwalk = repo.revwalk().map_err(git_err)?;
-    revwalk.push_head().map_err(git_err)?;
-    revwalk.set_sorting(git2::Sort::TIME).map_err(git_err)?;
-
-    for oid_result in revwalk {
-        if entries.len() >= limit {
-            break;
-        }
-        let oid = oid_result.map_err(git_err)?;
-        let commit = repo.find_commit(oid).map_err(git_err)?;
-
-        let time = commit.time();
-        let timestamp = chrono::DateTime::from_timestamp(time.seconds(), 0)
-            .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-            .unwrap_or_default();
-
-        entries.push(GitLogEntry {
-            hash: oid.to_string(),
-            short_hash: format!("{:.7}", oid),
-            message: commit.message().unwrap_or("").trim().to_string(),
-            author: commit.author().name().unwrap_or("Unknown").to_string(),
-            timestamp,
-        });
-    }
-
-    Ok(entries)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -546,5 +553,109 @@ pub fn repo_status(repo: &Repository) -> Result<GitStatus, AppError> {
         uncommitted_count,
         repo_root: repo_root(repo)?.to_string_lossy().to_string(),
         is_worktree: repo.is_worktree(),
+        head: repo.head().ok().and_then(|h| h.target()).map(|oid| oid.to_string()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempRepo {
+        dir: tempfile::TempDir,
+        repo: Repository,
+    }
+
+    impl TempRepo {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = Repository::init(dir.path()).unwrap();
+            Self { dir, repo }
+        }
+
+        fn path(&self, name: &str) -> String {
+            // Through repo_root: the temp dir can be a symlink or a short name.
+            repo_root(&self.repo).unwrap().join(name).to_string_lossy().to_string()
+        }
+
+        /// Write a file and record it the way a save does.
+        fn save(&self, name: &str, text: &str, note: Option<&str>) {
+            fs::write(self.dir.path().join(name), text).unwrap();
+            auto_commit(&self.repo, &self.path(name), "update", note).unwrap();
+        }
+    }
+
+    #[test]
+    fn range_covers_every_version_in_it_and_no_other_file() {
+        let r = TempRepo::new();
+        r.save("a.md", "one\n", None);
+        r.save("a.md", "one\ntwo\n", None);
+        r.save("b.md", "elsewhere\n", None);
+        r.save("a.md", "one\ntwo\nthree\n", None);
+        let log = file_log(&r.repo, &r.path("a.md"), 10).unwrap();
+        assert_eq!(log.len(), 3);
+
+        let diff = file_diff_range(&r.repo, &r.path("a.md"), &log[1].hash, &log[0].hash).unwrap();
+        assert!(diff.contains("+two") && diff.contains("+three"), "{diff}");
+        assert!(!diff.contains("+one") && !diff.contains("elsewhere"), "{diff}");
+        assert!(!diff.contains("diff --git") && !diff.contains("index "), "{diff}");
+
+        let single = file_diff_range(&r.repo, &r.path("a.md"), &log[1].hash, &log[1].hash).unwrap();
+        assert!(single.contains("+two") && !single.contains("+three"), "{single}");
+    }
+
+    #[test]
+    fn range_reaches_back_to_the_first_commit() {
+        let r = TempRepo::new();
+        r.save("a.md", "one\n", None);
+        r.save("a.md", "one\ntwo\n", None);
+        let log = file_log(&r.repo, &r.path("a.md"), 10).unwrap();
+        let diff = file_diff_range(&r.repo, &r.path("a.md"), &log[1].hash, &log[0].hash).unwrap();
+        assert!(diff.contains("+one") && diff.contains("+two"), "{diff}");
+    }
+
+    #[test]
+    fn path_is_taken_literally() {
+        let r = TempRepo::new();
+        r.save("a1.md", "other\n", None);
+        r.save("a[1].md", "mine\n", None);
+        let log = file_log(&r.repo, &r.path("a[1].md"), 10).unwrap();
+        let diff = file_diff_range(&r.repo, &r.path("a[1].md"), &log[0].hash, &log[0].hash).unwrap();
+        assert!(diff.contains("+mine"), "{diff}");
+    }
+
+    #[test]
+    fn only_messages_we_worded_count_as_automatic() {
+        let r = TempRepo::new();
+        r.save("a.md", "1", None);
+        r.save("a.md", "2", Some("Update the intro"));
+        r.save("my notes.md", "3", None);
+        fs::remove_file(r.dir.path().join("a.md")).unwrap();
+        auto_commit(&r.repo, &r.path("a.md"), "delete", None).unwrap();
+
+        // Someone else's commit, worded exactly as ours would be.
+        fs::write(r.dir.path().join("c.md"), "4").unwrap();
+        let mut index = r.repo.index().unwrap();
+        index.add_path(Path::new("c.md")).unwrap();
+        let tree = r.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let them = Signature::now("Sam", "sam@example.com").unwrap();
+        let parent = r.repo.head().unwrap().peel_to_commit().unwrap();
+        r.repo.commit(Some("HEAD"), &them, &them, "Update c.md", &tree, &[&parent]).unwrap();
+
+        let auto: Vec<bool> = repo_log(&r.repo, 10).unwrap().iter().map(|e| e.auto_message).collect();
+        // Newest first: theirs, our delete, our save with a space, the note, our save.
+        assert_eq!(auto, [false, true, true, false, true]);
+    }
+
+    #[test]
+    fn a_repo_with_no_commits_has_no_head_and_no_history() {
+        let r = TempRepo::new();
+        assert_eq!(repo_status(&r.repo).unwrap().head, None);
+        assert!(repo_log(&r.repo, 10).unwrap().is_empty());
+        assert!(file_log(&r.repo, &r.path("a.md"), 10).unwrap().is_empty());
+
+        r.save("a.md", "1", None);
+        let head = repo_status(&r.repo).unwrap().head;
+        assert_eq!(head, Some(repo_log(&r.repo, 10).unwrap()[0].hash.clone()));
+    }
 }
