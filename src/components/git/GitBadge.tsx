@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ChevronUp, Copy, FileText, FolderOpen, GitBranch, GitCommit, Minus, Plus, RefreshCw, Terminal, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Copy, FileText, FolderOpen, GitBranch, GitCommit, Minus, Plus, RefreshCw, Terminal, X } from 'lucide-react';
 import { invoke as invokeCmd } from '@tauri-apps/api/core';
 import { UniversalContextMenu } from '../shared/UniversalContextMenu';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { resolveRecordingMode } from '../../lib/recording';
+import { groupHistory, spanLabel, timeLabel, type HistoryGroup } from '../../lib/history-view';
 import type { CommitDetails, GitLogEntry, GitStatus, RecordingMode } from '../../lib/types';
 
 /**
@@ -108,23 +109,38 @@ function modeBlurb(mode: RecordingMode): string {
     : 'Versions off — files still save normally, and Marvelous makes no git commits here.';
 }
 
+const PAGE = 200;
+
+/** Only Marvelous's own unannotated saves collapse here. A message somebody
+ *  wrote says what that commit was for, and grouping by the clock alone would
+ *  bury most of a code repository's log. */
+const bothAutomatic = (a: GitLogEntry, b: GitLogEntry) => a.auto_message && b.auto_message;
+
 function RepoHistoryOverlay({ git, mode, onClose }: { git: GitStatus; mode: RecordingMode; onClose: () => void }) {
   const refreshGit = useWorkspaceStore((s) => s.refreshGit);
   const setRecordingMode = useWorkspaceStore((s) => s.setRecordingMode);
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
+  const [limit, setLimit] = useState(PAGE);
+  // Runs of saves currently unfolded, by their oldest commit's hash.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<CommitDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
 
-  // Load the log on mount; refresh the badge status alongside.
+  // Refresh the badge status alongside the log.
+  useEffect(() => { void refreshGit(); }, [refreshGit]);
+
   useEffect(() => {
-    void refreshGit();
-    invoke<GitLogEntry[]>('git_repo_log', { limit: 100 })
-      .then(setCommits)
-      .catch(() => setCommits([]))
-      .finally(() => setLoading(false));
-  }, [refreshGit]);
+    let live = true;
+    invoke<GitLogEntry[]>('git_repo_log', { limit })
+      .then((log) => { if (live) setCommits(log); })
+      .catch(() => { if (live) setCommits([]); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [limit]);
+
+  const days = useMemo(() => groupHistory(commits, bothAutomatic), [commits]);
 
   // ESC closes.
   useEffect(() => {
@@ -212,26 +228,63 @@ Click to switch.`}
               ) : commits.length === 0 ? (
                 <div className="p-4 text-[12px] text-[var(--color-text-muted)] italic">No commits yet.</div>
               ) : (
-                commits.map((c) => (
-                  <button
-                    key={c.hash}
-                    onClick={() => { void pickCommit(c.hash); }}
-                    className={`w-full text-left px-4 py-2.5 border-b border-[var(--color-border)] transition-colors cursor-pointer ${
-                      selected === c.hash
-                        ? 'bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]'
-                        : 'hover:bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]'
-                    }`}
-                  >
-                    <div className="text-[13px] leading-snug line-clamp-2">{c.message.split('\n')[0]}</div>
-                    <div className="flex items-center gap-2.5 mt-1">
-                      <span className="text-[11px] font-mono text-[var(--color-accent)]">{c.short_hash}</span>
-                      <span className="text-[11px] text-[var(--color-text-muted)] truncate">{c.author}</span>
-                      <span className="text-[11px] text-[var(--color-text-muted)] ml-auto shrink-0">
-                        {formatRelativeDate(c.timestamp)}
-                      </span>
+                <>
+                  {days.map((day, d) => (
+                    <div key={`${day.label}-${d}`}>
+                      <div className="sticky top-0 px-4 py-1 text-[11px] font-medium bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)] border-b border-[var(--color-border)]">
+                        {day.label}
+                      </div>
+                      {day.groups.map((group) => {
+                        const id = group[group.length - 1].hash;
+                        const folds = group.length > 1;
+                        const open = !folds || unfolded.has(id);
+                        return (
+                          <div key={id}>
+                            {folds && (
+                              <SavesRow
+                                group={group}
+                                open={open}
+                                onClick={() => setUnfolded((prev) => {
+                                  const next = new Set(prev);
+                                  if (!next.delete(id)) next.add(id);
+                                  return next;
+                                })}
+                              />
+                            )}
+                            {open && group.map((c) => (
+                              <button
+                                key={c.hash}
+                                onClick={() => { void pickCommit(c.hash); }}
+                                className={`w-full text-left pr-4 py-2.5 border-b border-[var(--color-border)] transition-colors cursor-pointer ${folds ? 'pl-9' : 'pl-4'} ${
+                                  selected === c.hash
+                                    ? 'bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]'
+                                    : 'hover:bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]'
+                                }`}
+                              >
+                                <div className="text-[13px] leading-snug line-clamp-2">{c.message.split('\n')[0]}</div>
+                                <div className="flex items-center gap-2.5 mt-1">
+                                  <span className="text-[11px] font-mono text-[var(--color-accent)]">{c.short_hash}</span>
+                                  <span className="text-[11px] text-[var(--color-text-muted)] truncate">{c.author}</span>
+                                  <span className="text-[11px] text-[var(--color-text-muted)] ml-auto shrink-0">
+                                    {timeLabel(c)}
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })}
                     </div>
-                  </button>
-                ))
+                  ))}
+                  {commits.length >= limit && (
+                    <button
+                      onClick={() => setLimit(limit + PAGE)}
+                      className="w-full px-4 py-2.5 text-[12px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors"
+                    >
+                      Show older
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -307,16 +360,23 @@ Click to switch.`}
   );
 }
 
-function formatRelativeDate(iso: string): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return iso;
-  const sec = Math.round((Date.now() - then) / 1000);
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  const day = Math.round(hr / 24);
-  if (day < 30) return `${day}d ago`;
-  return new Date(iso).toLocaleDateString();
+/** A run of saves nobody annotated, folded into one line. */
+function SavesRow({ group, open, onClick }: { group: HistoryGroup; open: boolean; onClick: () => void }) {
+  // Every message here is a verb and a path (see auto_message in git.rs).
+  const files = new Set(group.map((c) => c.message.slice(c.message.indexOf(' ') + 1)));
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <button
+      onClick={onClick}
+      aria-expanded={open}
+      title={[...files].join('\n')}
+      className="w-full text-left flex items-center gap-1.5 px-4 py-2.5 border-b border-[var(--color-border)] transition-colors cursor-pointer hover:bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]"
+    >
+      <Chevron size={13} className="shrink-0 text-[var(--color-text-muted)]" />
+      <span className="text-[13px] truncate">
+        {group.length} saves to {files.size === 1 ? [...files][0] : `${files.size} files`}
+      </span>
+      <span className="text-[11px] text-[var(--color-text-muted)] ml-auto shrink-0">{spanLabel(group)}</span>
+    </button>
+  );
 }
