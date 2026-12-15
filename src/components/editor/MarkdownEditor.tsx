@@ -12,6 +12,7 @@ import { tags as t } from '@lezer/highlight';
 import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, editorLanguageForPath, type EditorLanguage } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
+import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { togglePalette } from '../../lib/palette';
 import { setActiveEditorView, clearActiveEditorView } from './editorViewRef';
 import { openFileByPath } from '../../lib/open-file';
@@ -608,21 +609,9 @@ export const editorTheme = EditorView.theme({
 // no masking decoration is needed.
 
 // ── Wikilink autocomplete ──
-// Cached list of all library file stems for [[autocomplete
-let wikilinkCache: string[] = [];
-let wikilinkCacheLoaded = false;
-
-async function loadWikilinkCache() {
-  if (wikilinkCacheLoaded) return;
-  try {
-    // list_markdown_files walks the whole workspace recursively so `[[`
-    // suggests every note, however deeply nested.
-    const files = await invoke<Array<{ title: string; path: string }>>('list_markdown_files');
-    wikilinkCache = files.map((f) => f.title);
-    wikilinkCacheLoaded = true;
-  } catch { /* ignore */ }
-}
-
+// Reads the store's list at the moment of typing. A copy kept here loaded once
+// per launch, so it never learned a new note and went on suggesting the
+// previous folder's notes after a workspace switch.
 function wikilinkCompletion(context: CompletionContext): CompletionResult | null {
   // Match [[ followed by partial text
   const match = context.matchBefore(/\[\[([^\]]*)/);
@@ -631,7 +620,8 @@ function wikilinkCompletion(context: CompletionContext): CompletionResult | null
   const prefix = match.text.slice(2).toLowerCase(); // text after [[
   const from = match.from + 2; // position after [[
 
-  const options = wikilinkCache
+  const options = useWorkspaceStore.getState().markdownFiles
+    .map((f) => f.title)
     .filter(name => name.toLowerCase().includes(prefix))
     .slice(0, 20)
     .map(name => ({
@@ -2093,10 +2083,6 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
  * dropped (typing-triggered, only useful in edit mode) but the DFD mask
  * and hover preview remain for read-time navigation.
  *
- * Callers should also invoke `loadWikilinkCache()` once on mount so the
- * autocomplete has data when the user types `[[` — MarkdownEditor does
- * this via a `useRef`-guarded effect; embedded callers should too.
- *
  * The `language` axis (default 'markdown') keys the document parser by
  * file type — derive it with `editorLanguageForPath(path)`. The 'yaml'
  * set is a real YAML parse plus the shared editor chrome; the
@@ -2203,7 +2189,6 @@ export function buildMarkdownExtensions(
   ];
 }
 
-export { loadWikilinkCache };
 
 interface MarkdownEditorProps {
   readOnly?: boolean;
@@ -2216,15 +2201,6 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
   const tabs = useEditorStore((s) => s.tabs);
   const updateTabContent = useEditorStore((s) => s.updateTabContent);
   const activeTab = tabs.find((t) => t.path === activeTabPath);
-
-  // Load wikilink cache on first mount
-  const cacheLoaded = useRef(false);
-  useEffect(() => {
-    if (!cacheLoaded.current) {
-      cacheLoaded.current = true;
-      loadWikilinkCache();
-    }
-  }, []);
 
   // Pre-warm the mermaid chunk on doc open when Live will render diagrams, so the first
   // diagram doesn't pay the import cost inline. Keyed on the doc (not its content) so it
