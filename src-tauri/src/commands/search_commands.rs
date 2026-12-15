@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use tauri::State;
 
-use crate::commands::workspace_commands::{FILE_EXTS, SKIP_DIRS};
+use crate::commands::workspace_commands::{is_skipped_name, FILE_EXTS};
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -241,7 +241,7 @@ impl Scan<'_> {
             let name = entry.file_name().to_string_lossy().to_string();
             // The same exclusions the tree walk applies, so the scan can never
             // report a hit in a file the workspace does not show.
-            if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+            if is_skipped_name(&name) {
                 continue;
             }
             if path.is_dir() {

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use crate::error::AppError;
@@ -20,6 +21,14 @@ pub struct AppState {
     /// uses it both to filter sibling-file events out and to report paths back
     /// in the form the tab store can match.
     pub watched: Arc<Mutex<HashMap<String, String>>>,
+    /// Recursive watcher over the workspace root, installed by
+    /// `watch_workspace`. Its own slot because its lifetime is the
+    /// workspace's: `watcher` above is rebuilt on every tab open and close.
+    pub tree_watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// Set by the tree watcher, cleared by `list_workspace_files` just before
+    /// it walks. The frontend is told only when this goes clear -> set, so a
+    /// checkout touching thousands of files costs one message per refresh.
+    pub tree_dirty: Arc<AtomicBool>,
 }
 
 impl AppState {

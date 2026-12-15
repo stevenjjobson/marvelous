@@ -85,6 +85,7 @@ pub fn run() {
             search_commands::search_workspace,
             search_commands::file_stats,
             watch_commands::watch_files,
+            watch_commands::watch_workspace,
             git_commands::git_discover_root,
             git_commands::git_repo_status,
             git_commands::git_status_for_path,

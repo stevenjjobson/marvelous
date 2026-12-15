@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use tauri::State;
 
@@ -7,9 +8,9 @@ use crate::error::AppError;
 use crate::git;
 use crate::state::AppState;
 
-/// Directories never worth walking for a markdown workspace. Shared with the
-/// content scan (search_commands) so the two see one workspace.
-pub(crate) const SKIP_DIRS: &[&str] = &[
+/// Directories never worth walking for a markdown workspace. Read through
+/// `is_skipped_name`, never directly.
+const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
     "target",
@@ -35,6 +36,20 @@ pub(crate) const FILE_EXTS: &[&str] = &[
     "c", "cpp", "h", "cs", "sh", "ps1", "css", "sql", "xml",
     "pdf", "html", "htm",
 ];
+
+/// Whether a file or folder of this name is outside the workspace as the app
+/// presents it. One predicate for the tree walk, the markdown walk, the
+/// content scan and the tree watcher, so all four see one workspace.
+pub(crate) fn is_skipped_name(name: &str) -> bool {
+    name.starts_with('.') || SKIP_DIRS.contains(&name)
+}
+
+/// Whether the tree shows files of this path's type.
+pub(crate) fn has_shown_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| FILE_EXTS.contains(&e.to_lowercase().as_str()))
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FileNode {
@@ -105,7 +120,7 @@ fn walk(dir: &Path, depth: usize) -> Vec<FileNode> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+        if is_skipped_name(&name) {
             continue;
         }
         if path.is_dir() {
@@ -121,12 +136,7 @@ fn walk(dir: &Path, depth: usize) -> Vec<FileNode> {
                 children,
             });
         } else {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            if FILE_EXTS.contains(&ext.as_str()) {
+            if has_shown_ext(&path) {
                 files.push(FileNode {
                     name,
                     path: path.to_string_lossy().to_string(),
@@ -143,11 +153,25 @@ fn walk(dir: &Path, depth: usize) -> Vec<FileNode> {
     dirs
 }
 
+/// Run a directory listing off the main thread. These are triggered by the
+/// tree watcher and by window focus as well as by clicks, so a slow disk must
+/// not be able to freeze the window from the background.
+async fn off_main<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|e| AppError::Config(format!("listing task failed: {e}")))
+}
+
 /// Recursive tree of displayable files under the workspace.
 #[tauri::command]
-pub fn list_workspace_files(state: State<AppState>) -> Result<Vec<FileNode>, AppError> {
+pub async fn list_workspace_files(state: State<'_, AppState>) -> Result<Vec<FileNode>, AppError> {
     let root = state.workspace_path()?;
-    Ok(walk(&root, 0))
+    // Cleared BEFORE the walk: a change landing mid-walk must set it again and
+    // announce itself, because this walk may already have passed that folder.
+    state.tree_dirty.store(false, Ordering::SeqCst);
+    off_main(move || walk(&root, 0)).await
 }
 
 /// One level of a directory, for the Explorer sidebar's lazy tree. Unlike
@@ -174,7 +198,11 @@ pub fn get_home_dir() -> Result<String, AppError> {
 /// node_modules costs nothing until opened) plus displayable files,
 /// dirs-first alphabetical. `path` defaults to home.
 #[tauri::command]
-pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, AppError> {
+pub async fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, AppError> {
+    off_main(move || list_one_level(path)).await?
+}
+
+fn list_one_level(path: Option<String>) -> Result<Vec<DirEntry>, AppError> {
     let dir = match path {
         Some(p) => PathBuf::from(p),
         None => dirs::home_dir().ok_or_else(|| AppError::Config("no home directory".into()))?,
@@ -195,12 +223,7 @@ pub fn list_dir(path: Option<String>) -> Result<Vec<DirEntry>, AppError> {
                 is_dir: true,
             });
         } else {
-            let ext = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            if FILE_EXTS.contains(&ext.as_str()) {
+            if has_shown_ext(&p) {
                 files_out.push(DirEntry {
                     name,
                     path: p.to_string_lossy().to_string(),
@@ -275,7 +298,7 @@ fn collect_markdown(dir: &Path, depth: usize, out: &mut Vec<MarkdownFileEntry>) 
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+        if is_skipped_name(&name) {
             continue;
         }
         if path.is_dir() {
@@ -298,12 +321,17 @@ fn collect_markdown(dir: &Path, depth: usize, out: &mut Vec<MarkdownFileEntry>) 
 /// Flat list of every markdown file in the workspace — powers wikilink
 /// autocomplete and wikilink click resolution.
 #[tauri::command]
-pub fn list_markdown_files(state: State<AppState>) -> Result<Vec<MarkdownFileEntry>, AppError> {
+pub async fn list_markdown_files(
+    state: State<'_, AppState>,
+) -> Result<Vec<MarkdownFileEntry>, AppError> {
     let root = state.workspace_path()?;
-    let mut out = Vec::new();
-    collect_markdown(&root, 0, &mut out);
-    out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-    Ok(out)
+    off_main(move || {
+        let mut out = Vec::new();
+        collect_markdown(&root, 0, &mut out);
+        out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        out
+    })
+    .await
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
