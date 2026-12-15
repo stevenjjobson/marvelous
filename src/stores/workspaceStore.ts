@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { persistConfigPatch } from '../lib/config';
+import { sameEntries, sameTree } from '../lib/file-index';
 import { isInside, normalizePath, samePath } from '../lib/path';
 import type { DirEntry, FileNode, GitStatus, MarkdownFileEntry, RecordingMode, WorkspaceInfo } from '../lib/types';
 
@@ -147,6 +148,10 @@ export function temporaryWorkspaces(s: Pick<WorkspaceState, 'pinnedWorkspaces' |
 let pinRefreshInFlight = false;
 let pinRefreshQueued = false;
 
+// Walks run off the main thread and can finish out of order, so only the
+// newest may write. A workspace switch counts as newer by calling refreshTree.
+let treeWalkId = 0;
+
 function persistFavorites(favorites: string[]) {
   void persistConfigPatch({ favorites });
 }
@@ -191,6 +196,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           ? s.tempWorkspaces
           : [...s.tempWorkspaces, workspace.path],
     }));
+    // Armed BEFORE the first walk, so a file landing between the two is
+    // announced rather than lost. Failure only costs liveness: the tree still
+    // refreshes on focus and after the app's own file operations.
+    await invoke('watch_workspace').catch((err) => console.error('watch_workspace failed:', err));
     await get().refreshTree();
   },
 
@@ -210,12 +219,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   refreshTree: async () => {
-    if (!get().workspace) return;
+    const root = get().workspace?.path;
+    if (!root) return;
+    const id = ++treeWalkId;
     try {
       const [tree, markdownFiles] = await Promise.all([
         invoke<FileNode[]>('list_workspace_files'),
         invoke<MarkdownFileEntry[]>('list_markdown_files'),
       ]);
+      if (id !== treeWalkId || get().workspace?.path !== root) return;
+      // Unchanged is the common answer now that focus and the tree watcher
+      // both ask. Keeping the old arrays means no re-render and no
+      // workspace-wide backlink rescan for nothing. Both lists are compared:
+      // they come from separate walks, and a file landing between the two is
+      // in one and not the other.
+      const prev = get();
+      if (sameTree(prev.tree, tree) && sameEntries(prev.markdownFiles, markdownFiles)) return;
       set((s) => ({ tree, markdownFiles, linkGraphVersion: s.linkGraphVersion + 1 }));
     } catch (err) {
       console.error('Failed to refresh workspace tree:', err);

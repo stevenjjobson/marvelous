@@ -54,3 +54,16 @@ export function flattenTree(nodes: FileNode[], root: string): FileEntry[] {
   out.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.dir.localeCompare(b.dir));
   return out;
 }
+
+/** Whether two listings name the same paths in the same order. */
+export function sameEntries(a: { path: string }[], b: { path: string }[]): boolean {
+  return a.length === b.length && a.every((e, i) => e.path === b[i].path);
+}
+
+/** Whether two walks of the workspace found the same files and folders. */
+export function sameTree(a: FileNode[], b: FileNode[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((n, i) => n.path === b[i].path && n.is_dir === b[i].is_dir && sameTree(n.children, b[i].children))
+  );
+}

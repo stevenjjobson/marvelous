@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Link, GitBranch, FileText, RotateCcw, Columns2 } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
@@ -53,13 +53,20 @@ function WikilinksPanel({ filePath }: { filePath: string }) {
   const [loading, setLoading] = useState(true);
   const linkGraphVersion = useWorkspaceStore((s) => s.linkGraphVersion);
   const { openFileInEditor } = useFileOperations();
+  const loadedFor = useRef<string | null>(null);
 
   // Rescans on linkGraphVersion as well as the path: a rename re-keys the tab
   // immediately but rewrites the inbound links only once the review is
   // confirmed, so keying on the path alone scanned in the gap between the two
   // and cached "no files link to this note" forever.
   useEffect(() => {
-    setLoading(true);
+    // Only a new subject blanks the panel. The version also moves whenever
+    // another tool adds or removes a file, and the list you are reading should
+    // be replaced by the new one, not by "Loading...".
+    if (loadedFor.current !== filePath) {
+      loadedFor.current = filePath;
+      setLoading(true);
+    }
     // Ignore a response that lands after the subject moved on — these two
     // scans are workspace-wide and can easily be outrun by a second rename.
     let live = true;

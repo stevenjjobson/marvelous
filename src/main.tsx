@@ -9,6 +9,7 @@ import { markConfigHydrated, configHydrated } from './lib/hydration';
 import { drainLaunchFiles, initSystemOpenListener } from './lib/open-from-system';
 import { initCloseGuard } from './lib/close-guard';
 import { initFileWatcher } from './lib/file-watcher';
+import { initTreeWatcher } from './lib/tree-watcher';
 import { initZoom } from './lib/zoom';
 import type { ThemeName } from './lib/types';
 
@@ -98,6 +99,9 @@ initCloseGuard();
 // External-change detection for open tabs (watch set + focus reconcile) —
 // same module-scope rule: an App effect would double-count every write.
 initFileWatcher();
+
+// The workspace tree follows the disk (tree watcher + focus) — same rule.
+initTreeWatcher();
 
 // Per-region zoom (Ctrl+wheel, Ctrl+= / − / 0) — module scope for the same
 // reason, and it restores the persisted scales onto the document before paint.

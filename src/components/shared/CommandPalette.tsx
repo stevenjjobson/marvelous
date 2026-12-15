@@ -268,10 +268,10 @@ function Palette() {
     // type straight over. Harmless on the empty case.
     inputRef.current?.select();
     useAppStore.getState().setPaletteSeed(null);
-    // Nothing re-walks the tree when another tool writes to the folder — the
-    // watcher covers open tabs only (roadmap item 5). Refreshing on open is
-    // the cheapest honest answer: the corpus we already have renders
-    // immediately and is replaced the moment this walk lands.
+    // The tree watcher normally has this current already, but it can miss a
+    // burst (see watch_workspace) and it holds off while the palette is open.
+    // The corpus we already have renders immediately and is replaced only if
+    // this walk finds something different.
     const now = Date.now();
     if (now - lastCorpusRefresh > REFRESH_THROTTLE_MS) {
       lastCorpusRefresh = now;
