@@ -843,7 +843,7 @@ function Palette() {
                   <Hint keys="Ctrl+C">{current?.kind === 'hit' ? 'line' : 'name'}</Hint>
                 )}
                 {rowPath(current) && <Hint keys="Alt+C">path</Hint>}
-                {rowFilePath(current) && <Hint keys="⇧Alt+C">contents</Hint>}
+                {rowFilePath(current) && <Hint keys="Alt+Shift+C">contents</Hint>}
               </span>
             )}
           </span>
