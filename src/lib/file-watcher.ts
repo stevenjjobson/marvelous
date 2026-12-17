@@ -15,7 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useEditorStore } from '../stores/editorStore';
 import { cleanForDiff, countLineChanges } from './diff';
-import { stripDfdLayers } from './dfd';
+import { cleanOnLoad } from './content-filters';
 import type { EditorTab } from './types';
 
 /** Editors write in several syscalls; one logical save arrives as a burst. */
@@ -33,7 +33,7 @@ const keyOf = (tabs: EditorTab[]) =>
 /**
  * Read disk and raise the banner only if the human content actually moved.
  *
- * The comparison runs through cleanForDiff, NOT bare stripDfdLayers: the
+ * The comparison runs through cleanForDiff, NOT bare cleanOnLoad: the
  * latter deliberately leaves line endings alone, so a rewriting tool whose
  * EOL differs from the baseline's would trip a byte-exact compare on an
  * identical body — and then render as "+0 −0", since countLineChanges does
@@ -46,7 +46,7 @@ async function checkPath(path: string): Promise<void> {
 
   let fresh: string;
   try {
-    fresh = stripDfdLayers(await invoke<string>('read_file', { path }));
+    fresh = cleanOnLoad(await invoke<string>('read_file', { path }));
   } catch {
     // Deleted or unreadable mid-flight. Not a change worth reporting, and
     // never a reason to break the editor.

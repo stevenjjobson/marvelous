@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(feature = "full")]
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -24,10 +25,12 @@ pub struct AppState {
     /// Recursive watcher over the workspace root, installed by
     /// `watch_workspace`. Its own slot because its lifetime is the
     /// workspace's: `watcher` above is rebuilt on every tab open and close.
+    #[cfg(feature = "full")]
     pub tree_watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// Set by the tree watcher, cleared by `list_workspace_files` just before
     /// it walks. The frontend is told only when this goes clear -> set, so a
     /// checkout touching thousands of files costs one message per refresh.
+    #[cfg(feature = "full")]
     pub tree_dirty: Arc<AtomicBool>,
 }
 

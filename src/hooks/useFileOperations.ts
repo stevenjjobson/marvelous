@@ -1,11 +1,10 @@
 import { openFileByPath } from '../lib/open-file';
-import { saveFile } from '../lib/save-file';
 
 export function useFileOperations() {
-  // Thin delegates — openFileByPath and saveFile in src/lib are THE
-  // implementations (viewer routing / title convention; save + auto-commit).
+  // Thin delegate — openFileByPath in src/lib is THE implementation
+  // (viewer routing, title convention).
   const openFileInEditor = (path: string, titleOverride?: string) =>
     openFileByPath(path, titleOverride ? { title: titleOverride } : undefined);
 
-  return { openFileInEditor, saveFile };
+  return { openFileInEditor };
 }

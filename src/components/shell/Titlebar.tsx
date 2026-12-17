@@ -13,7 +13,11 @@ const win = getCurrentWindow();
  * elements, so the window controls stay clickable without extra wiring.
  * Double-click-maximize also comes from the drag region.
  */
-export function Titlebar() {
+/** `document` names the open document beside the wordmark (the viewer, which
+ *  has no tabs to name it). `edition` follows the wordmark (Pad, in the full
+ *  app). `headerToggle` adds the button that shows and
+ *  hides the bar below (the full app's repo bar). */
+export function Titlebar({ document, edition, headerToggle = false }: { document?: string; edition?: string; headerToggle?: boolean } = {}) {
   const [maximized, setMaximized] = useState(false);
   const headerCollapsed = useAppStore((s) => s.headerCollapsed);
   const toggleHeader = useAppStore((s) => s.toggleHeader);
@@ -39,8 +43,15 @@ export function Titlebar() {
       <div className="flex items-center gap-2 px-3">
         <img src={mark} draggable={false} alt="" className="h-4 w-auto" />
         <img src={wordmark} draggable={false} alt="Marvelous" className="h-[15px] w-auto opacity-90" />
+        {edition && <span className="text-[12px] font-semibold leading-none text-[var(--color-accent)]">{edition}</span>}
       </div>
-      <div className="flex-1 h-full" />
+      {document && (
+        <div className="min-w-0 flex-1 h-full flex items-center justify-center px-3 text-[11px] text-[var(--color-text-secondary)]">
+          <span className="truncate">{document}</span>
+        </div>
+      )}
+      <div className={document ? 'w-[60px] h-full' : 'flex-1 h-full'} />
+      {headerToggle && (<>
       <button
         onClick={toggleHeader}
         title={headerCollapsed ? 'Show repo bar' : 'Hide repo bar'}
@@ -63,6 +74,7 @@ export function Titlebar() {
         </span>
       </button>
       <div className="w-px h-4 self-center bg-[var(--color-border)] shrink-0" />
+      </>)}
       <div className="flex h-full shrink-0">
         <button onClick={() => void win.minimize()} title="Minimize" className={controlClass}>
           <Minus size={14} />

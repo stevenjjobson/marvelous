@@ -18,6 +18,7 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
   const [error, setError] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const theme = useAppStore((s) => s.theme);
+  const webPictures = useAppStore((s) => s.webPictures);
   const setExpandedDiagram = useAppStore((s) => s.setExpandedDiagram);
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
       handleRef.current?.detach();
       handleRef.current = null;
     };
-  }, [code, theme]);
+  }, [code, theme, webPictures]);
 
   if (error) {
     return (

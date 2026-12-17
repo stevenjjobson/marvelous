@@ -4,6 +4,7 @@ import { syntaxTree, forceParsing } from '@codemirror/language';
 import { StateEffect } from '@codemirror/state';
 import { knownMermaidHeight, pickMermaidTheme } from '../../lib/mermaid-render';
 import { knownWidgetHeight } from '../../lib/widget-heights';
+import { isBlocked } from '../../lib/remote-images';
 import { classifySourceLine } from '../../lib/markdown-line';
 import { useAppStore } from '../../stores/appStore';
 import { highlightTree, tagHighlighter, tags as t } from '@lezer/highlight';
@@ -650,7 +651,7 @@ export function layoutMinimap(spec: MinimapSpec = {}): Extension {
             const imgM = IMG_RE.exec(text);
             if (imgM && livePreview) {
               const known = knownWidgetHeight(`img|${imgM[1]}`);
-              hRow[i] = (known ? known * pxScale : baseRow * 6) + baseRow;
+              hRow[i] = isBlocked(imgM[1]) ? baseRow * 1.5 : (known ? known * pxScale : baseRow * 6) + baseRow;
               continue;
             }
             // Row count from the line's OWN geometry rather than one uniform

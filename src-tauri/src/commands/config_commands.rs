@@ -3,12 +3,20 @@ use std::path::PathBuf;
 
 use crate::error::AppError;
 
-fn config_path() -> Result<PathBuf, AppError> {
+/// The app's own folder, where config.json and its other files live.
+/// Each app has its own, so the viewer and the full app can be installed side
+/// by side without sharing settings.
+pub(crate) fn app_dir() -> Result<PathBuf, AppError> {
+    let name = if cfg!(feature = "full") { "marvelous" } else { "marvelous-viewer" };
     let dir = dirs::config_dir()
         .ok_or_else(|| AppError::Config("no config directory".into()))?
-        .join("marvelous");
+        .join(name);
     fs::create_dir_all(&dir)?;
-    Ok(dir.join("config.json"))
+    Ok(dir)
+}
+
+fn config_path() -> Result<PathBuf, AppError> {
+    Ok(app_dir()?.join("config.json"))
 }
 
 /// Opaque JSON config blob (theme, fonts, editor mode, last workspace).

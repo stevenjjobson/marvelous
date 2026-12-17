@@ -24,6 +24,11 @@ export interface DialogRequest {
   /** Styles the confirm button as destructive. */
   danger?: boolean;
   onConfirm: (value: string) => Promise<void> | void;
+  /** A second way forward, beside Cancel — "Don't save" next to "Save". */
+  alternative?: { label: string; onChoose: () => void };
+  /** Called when the question is put away without an answer: Cancel, Esc or
+   *  a click outside it. */
+  onCancel?: () => void;
   /** Optional consequence of the action, loaded AFTER the dialog is on screen.
    *  Scanning a large workspace takes long enough to be felt, and a dialog
    *  that hesitates before appearing is worse than one whose warning arrives a

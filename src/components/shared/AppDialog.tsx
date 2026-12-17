@@ -18,6 +18,7 @@ export function AppDialog() {
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
 
   // Reset per request rather than per mount — the component stays mounted.
   useEffect(() => {
@@ -46,6 +47,12 @@ export function AppDialog() {
     el.setSelectionRange(0, dot > 0 ? dot : initial.length);
   }, [request]);
 
+  // A question takes the keyboard, or Esc and Enter would go to the editor
+  // behind it. Not a destructive one: Enter must not be one key from a delete.
+  useEffect(() => {
+    if (request?.kind === 'confirm' && !request.danger) confirmRef.current?.focus();
+  }, [request]);
+
   if (!request) return null;
 
   const submit = async () => {
@@ -58,22 +65,27 @@ export function AppDialog() {
     } catch (err) {
       // The backend's refusals are written as prose for exactly this spot.
       setError(String(err));
+    } finally {
+      // After a success too: the next question starts with this button, and a
+      // button still disabled cannot take the keyboard.
       setBusy(false);
     }
   };
 
   const disabled = busy || (request.kind === 'input' && value.trim().length === 0);
+  const cancel = () => { request.onCancel?.(); close(); };
 
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40"
-      onClick={(e) => { if (e.target === e.currentTarget && !busy) close(); }}
+      onClick={(e) => { if (e.target === e.currentTarget && !busy) cancel(); }}
     >
       <div
         className="w-[380px] max-w-[90vw] bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-lg)] shadow-2xl overflow-hidden"
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && !busy) { e.preventDefault(); close(); }
-          if (e.key === 'Enter' && !disabled) { e.preventDefault(); void submit(); }
+          if (e.key === 'Escape' && !busy) { e.preventDefault(); cancel(); }
+          // On a button, Enter already presses that button.
+          if (e.key === 'Enter' && !disabled && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); void submit(); }
         }}
       >
         <div className="px-4 pt-3.5 pb-3 flex flex-col gap-2">
@@ -108,13 +120,23 @@ export function AppDialog() {
         </div>
         <div className="flex justify-end gap-2 px-4 py-2.5 bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)]">
           <button
-            onClick={close}
+            onClick={cancel}
             disabled={busy}
             className="px-2.5 py-1 text-[11px] rounded-[var(--radius-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
+          {request.alternative && (
+            <button
+              onClick={() => { request.alternative?.onChoose(); close(); }}
+              disabled={busy}
+              className="px-2.5 py-1 text-[11px] rounded-[var(--radius-sm)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer transition-colors disabled:opacity-50"
+            >
+              {request.alternative.label}
+            </button>
+          )}
           <button
+            ref={confirmRef}
             onClick={() => void submit()}
             disabled={disabled}
             className={`px-2.5 py-1 text-[11px] rounded-[var(--radius-sm)] text-white cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed

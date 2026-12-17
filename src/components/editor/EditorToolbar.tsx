@@ -5,7 +5,7 @@ import {
 import { useState, useRef, useEffect, Fragment } from 'react';
 import { useEditorStore, editorLanguageForPath, modeDisabledFor } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
-import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { appParts, saveActiveDocument, useHistoryAvailable } from '../../lib/app-parts';
 import { minimapClearancePx, MINIMAP_MODES } from './minimap';
 import { FONT_OPTIONS } from '../../lib/fonts';
 import { persistConfigPatch } from '../../lib/config';
@@ -148,10 +148,20 @@ export function EditorToolbar({
   const restorePreTransfer = useEditorStore((s) => s.restorePreTransfer);
   const minimapMode = useAppStore((s) => s.minimapMode);
   const setMinimapMode = useAppStore((s) => s.setMinimapMode);
+  const webPictures = useAppStore((s) => s.webPictures);
+  const setWebPictures = useAppStore((s) => s.setWebPictures);
   const minimap = MINIMAP_MODES[minimapMode] ?? 'off';
   const isDiffMode = compareState !== null;
-  // Git surfaces (history toggle) exist only when the workspace is a repo.
-  const gitAvailable = useWorkspaceStore((s) => s.workspace?.git != null);
+  // Save, or put away a save panel that is already open.
+  const toggleSave = () => {
+    const s = useEditorStore.getState();
+    if (s.savePanelOpen) s.setSavePanelOpen(false);
+    else saveActiveDocument();
+  };
+  // The history toggle shows only when the document has a history; the links
+  // toggle only when the app has a side panel to open.
+  const gitAvailable = useHistoryAvailable();
+  const hasSidePanel = !!appParts().SidePanel;
 
   // Consolidated view picker (Split/Preview behind the chevron). Same
   // outside-click/Escape close pattern as FontMenu above.
@@ -248,7 +258,7 @@ export function EditorToolbar({
               branch — opens the SavePanel. */}
           <button
             title={dirty ? 'Save (Ctrl+S)' : 'No unsaved changes'}
-            onClick={() => useEditorStore.getState().setSavePanelOpen(!useEditorStore.getState().savePanelOpen)}
+            onClick={toggleSave}
             disabled={isReadOnly || !dirty}
             className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
               ${dirty && !isReadOnly
@@ -315,7 +325,7 @@ export function EditorToolbar({
               <ChevronDown size={10} />
             </button>
             {modeMenuOpen && (
-              <div data-popup className="absolute top-full right-0 mt-1 z-20 min-w-[130px] bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
+              <div data-popup className="absolute top-full right-0 mt-1 z-20 w-max min-w-[130px] bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1">
                 {DROPDOWN_MODES.map(({ mode, icon: Icon, label }) => {
                   const disabled = modeDisabledFor(docLanguage, mode);
                   const active = editorMode === mode;
@@ -341,6 +351,17 @@ export function EditorToolbar({
                     </button>
                   );
                 })}
+                <div className="my-1 border-t border-[var(--color-border)]" />
+                <button
+                  role="menuitemcheckbox"
+                  aria-checked={webPictures}
+                  title="Off: a web picture waits for a click, so its site is not told you opened the document. Diagrams leave theirs out."
+                  onClick={() => { setWebPictures(!webPictures); setModeMenuOpen(false); }}
+                  className="flex items-center w-full text-left px-2.5 py-1 text-[11px] gap-2 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] cursor-pointer"
+                >
+                  <Check size={11} className={webPictures ? 'text-[var(--color-accent)]' : 'opacity-0'} />
+                  <span>Load pictures from the web</span>
+                </button>
               </div>
             )}
           </div>
@@ -358,6 +379,7 @@ export function EditorToolbar({
           >
             <ListTree size={12} />
           </button>
+          {hasSidePanel && (
           <button
             title="Wikilinks"
             onClick={() => setWikilinksOpen(!wikilinksOpen)}
@@ -369,7 +391,8 @@ export function EditorToolbar({
           >
             <Link size={12} />
           </button>
-          {gitAvailable && (
+          )}
+          {hasSidePanel && gitAvailable && (
             <button
               title="File History"
               onClick={() => setHistoryOpen(!historyOpen)}
@@ -390,7 +413,7 @@ export function EditorToolbar({
               : dirty ? 'Save (Ctrl+S)'
               : 'No unsaved changes'
             }
-            onClick={() => useEditorStore.getState().setSavePanelOpen(!useEditorStore.getState().savePanelOpen)}
+            onClick={toggleSave}
             disabled={isReadOnly || !dirty}
             className={`flex items-center px-1.5 py-1 rounded-[var(--radius-sm)] text-[10px] transition-colors cursor-pointer disabled:cursor-default
               ${dirty && !isReadOnly

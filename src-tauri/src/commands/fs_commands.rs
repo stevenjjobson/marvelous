@@ -32,7 +32,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// The scratch file is a SIBLING, not a system temp dir: rename across volumes
 /// is not atomic (and on Windows fails outright). Its `.tmp` extension keeps
 /// it out of the file tree, which lists FILE_EXTS only.
-pub(crate) fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
+pub(crate) fn write_atomic(path: &Path, content: impl AsRef<[u8]>) -> Result<(), AppError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
@@ -104,6 +104,26 @@ pub fn save_file_external(path: String, content: String) -> Result<(), AppError>
     Ok(())
 }
 
+/// What a file is without reading it. None when there is no such file.
+#[derive(Debug, serde::Serialize)]
+pub struct FileFacts {
+    pub size: u64,
+    /// Milliseconds since 1970, which changes whenever its contents do.
+    pub modified: u64,
+}
+
+#[tauri::command]
+pub async fn file_facts(path: String) -> Option<FileFacts> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = fs::metadata(&path).ok().filter(|m| m.is_file())?;
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(FileFacts { size: meta.len(), modified: modified.as_millis() as u64 })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Standard base64 (RFC 4648) encoder — inlined to avoid a crate for the
 /// single image-data-URL use below.
 fn base64_encode(data: &[u8]) -> String {
@@ -122,6 +142,39 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// An address on another computer (`\\host\share`, or the same with slashes).
+/// Looking there at all tells that computer who is asking, so a document does
+/// not get to name one.
+fn names_another_computer(src: &str) -> bool {
+    src.len() >= 2 && src.chars().take(2).all(|c| c == '/' || c == '\\')
+}
+
+/// The file a document means by `src`: beside the document, or else from the
+/// top of the workspace.
+fn linked_file(
+    base_file: &str,
+    src: &str,
+    workspace: impl FnOnce() -> Result<PathBuf, AppError>,
+) -> Result<PathBuf, AppError> {
+    if names_another_computer(src) {
+        return Err(AppError::Validation("This file is on another computer.".into()));
+    }
+    if Path::new(src).is_absolute() {
+        return Ok(PathBuf::from(src));
+    }
+    let beside = Path::new(base_file).parent().unwrap_or(Path::new("")).join(src);
+    Ok(if beside.exists() { beside } else { workspace()?.join(src) })
+}
+
+/// That file's full path, or None when there is none. Without any `..`, which
+/// the asset protocol refuses.
+#[tauri::command(async)]
+pub fn resolve_linked_file(state: State<AppState>, base_file: String, src: String) -> Option<String> {
+    let found = linked_file(&base_file, &src, || state.workspace_path()).ok()?;
+    let full = std::path::absolute(found).ok().filter(|p| p.is_file())?;
+    Some(full.to_string_lossy().into_owned())
+}
+
 /// Read a LOCAL image referenced by a markdown `![](src)` and return it as a
 /// `data:` URL for inline rendering. Relative paths resolve against the
 /// note's directory first, then the workspace root. Capped at 12 MB.
@@ -131,21 +184,7 @@ pub fn read_image_data_url(
     base_file: String,
     src: String,
 ) -> Result<String, AppError> {
-    let src_path = PathBuf::from(&src);
-    let resolved = if src_path.is_absolute() {
-        src_path
-    } else {
-        let base_dir = PathBuf::from(&base_file)
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_default();
-        let note_rel = base_dir.join(&src);
-        if note_rel.exists() {
-            note_rel
-        } else {
-            state.workspace_path()?.join(&src)
-        }
-    };
+    let resolved = linked_file(&base_file, &src, || state.workspace_path())?;
     if !resolved.exists() {
         return Err(AppError::FileNotFound(resolved.to_string_lossy().to_string()));
     }
@@ -278,4 +317,76 @@ pub fn reveal_in_explorer(path: String) -> Result<(), AppError> {
         std::process::Command::new("xdg-open").arg(&dir).spawn().ok();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_cannot_send_the_app_to_another_computer() {
+        let here = |src: &str| linked_file("C:/notes/n.md", src, || Ok(PathBuf::from("C:/notes")));
+        for elsewhere in [r"\\host\share\a.png", "//host/share/a.png", r"/\host\a.png"] {
+            assert!(here(elsewhere).is_err(), "{elsewhere}");
+        }
+        for fine in ["a.png", "/media/a.png", "../a.png", "C:/pictures/a.png"] {
+            assert!(here(fine).is_ok(), "{fine}");
+        }
+    }
+}
+
+/// A markdown file a wikilink can name: its filename stem (the wikilink
+/// target form) and its path. The full app's workspace walk returns the same
+/// shape.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkTarget {
+    pub title: String,
+    pub path: String,
+}
+
+/// The markdown files in one folder, not its subfolders: what a wikilink in a
+/// document can reach when there is no workspace around it (the viewer).
+/// An unreadable folder answers with nothing rather than an error, so a link
+/// simply finds no match.
+#[tauri::command]
+pub async fn list_folder_markdown(folder: String) -> Vec<LinkTarget> {
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return Vec::new();
+    };
+    let mut out: Vec<LinkTarget> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+        })
+        .map(|p| LinkTarget {
+            title: p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+            path: p.to_string_lossy().to_string(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    out
+}
+
+#[cfg(test)]
+mod link_target_tests {
+    use super::list_folder_markdown;
+
+    #[test]
+    fn lists_only_markdown_beside_the_document() {
+        let dir = std::env::temp_dir().join(format!("marvelous-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for f in ["b.md", "A.MD", "c.markdown", "d.txt", "sub/e.md"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let got = tauri::async_runtime::block_on(list_folder_markdown(dir.to_string_lossy().to_string()));
+        let titles: Vec<&str> = got.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["A", "b", "c"]);
+        assert!(tauri::async_runtime::block_on(list_folder_markdown(dir.join("missing").to_string_lossy().to_string())).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

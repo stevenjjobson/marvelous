@@ -13,8 +13,7 @@
  *  to several thousand pixels. Past the cap, that cell alone wraps.
  *
  *  Deliberately a single named constant rather than a number inlined into a
- *  CSS rule: a planned DFD extension records per-object display settings in
- *  a footer block below the gist layer, and a user-set column width would
+ *  CSS rule: a user-set column width, should one ever be recorded, would
  *  override exactly here — one injection point, nothing to restructure.
  */
 export const TABLE_CELL_MAX_CH = 40;

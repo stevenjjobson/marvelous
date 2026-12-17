@@ -2,17 +2,18 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { ExternalLink } from 'lucide-react';
 import type { EditorTab } from '../../lib/types';
 import { assetUrlForPath } from '../../lib/asset-url';
+import { keepPlace, placeOf } from '../../lib/object-embed';
+import { ObjectView } from '../objects/ObjectView';
 
 /**
- * Read-only iframe viewer for pdf/html tabs. PDF rides WebView2's built-in
+ * Read-only viewer tabs. PDF rides WebView2's built-in
  * Chromium viewer via the asset protocol (convertFileSrc). HTML is served
  * with a hierarchy-preserving asset URL (assetUrlForPath — relative images
  * and css resolve) inside a fully sandboxed iframe: no scripts, no
  * same-origin, opaque origin — arbitrary files from disk never execute.
+ * Every other kind is shown by its object type (lib/object-types).
  */
 export function ViewerPane({ tab }: { tab: EditorTab }) {
-  const src = tab.viewerKind === 'pdf' ? convertFileSrc(tab.path) : assetUrlForPath(tab.path);
-
   return (
     <div className="h-full flex flex-col bg-[var(--color-bg-editor)]">
       <div className="shrink-0 flex items-center gap-2 px-3 py-1 border-b border-[var(--color-border)] text-[10px] text-[var(--color-text-muted)]">
@@ -33,9 +34,13 @@ export function ViewerPane({ tab }: { tab: EditorTab }) {
         </button>
       </div>
       {tab.viewerKind === 'pdf' ? (
-        <iframe src={src} title={tab.title} className="flex-1 w-full border-0" />
+        <iframe src={convertFileSrc(tab.path)} title={tab.title} className="flex-1 w-full border-0" />
+      ) : tab.viewerKind === 'html' ? (
+        <iframe src={assetUrlForPath(tab.path)} title={tab.title} sandbox="" className="flex-1 w-full border-0 bg-white" />
       ) : (
-        <iframe src={src} title={tab.title} sandbox="" className="flex-1 w-full border-0 bg-white" />
+        <div className="object-tab flex-1 min-h-0 overflow-auto p-4">
+          <ObjectView path={tab.path} state={placeOf(tab.path)} remember={(patch) => keepPlace(tab.path, patch)} />
+        </div>
       )}
     </div>
   );

@@ -1,12 +1,12 @@
 import { diffLines } from 'diff';
-import { normalizeEol, stripDfdLayers } from './dfd';
+import { cleanOnLoad, normalizeEol } from './content-filters';
 
 /** Comparison cleaning shared by every diff surface: human content only
- *  (DFD layers stripped — git-blob/disk content never crosses the tab
+ *  (cleaned as a tab is on load — git-blob/disk content never crosses the tab
  *  boundary, so it arrives raw) with EOL normalized — an edited tab is LF
  *  while disk/blob content may be CRLF; unnormalized, every line diffs as
  *  changed. Comparison-only: never write cleaned content back to disk. */
-export const cleanForDiff = (s: string) => normalizeEol(stripDfdLayers(s));
+export const cleanForDiff = (s: string) => normalizeEol(cleanOnLoad(s));
 
 /** Positional line diff via jsdiff's Myers algorithm. Callers pass
  *  already-cleaned content (cleanForDiff). */

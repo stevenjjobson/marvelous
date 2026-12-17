@@ -1,19 +1,20 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { useEditorStore } from '../../stores/editorStore';
+import { editorLanguageForPath, useEditorStore } from '../../stores/editorStore';
+import { useAppStore } from '../../stores/appStore';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MarkdownPreview } from './MarkdownPreview';
 import { DiffPane } from './DiffPane';
 import { ViewerPane } from './ViewerPane';
 import { EditorToolbar } from './EditorToolbar';
-import { SavePanel } from './SavePanel';
 import { Copy, ExternalLink, MousePointer, Check, RefreshCw, Lock, Unlock, Columns2, Scissors, ClipboardPaste, Search, Save } from 'lucide-react';
-import { EditorSidePanel } from './EditorSidePanel';
 import { OutlineBar } from './OutlineBar';
 import { getActiveEditorView } from './editorViewRef';
 import { invoke } from '@tauri-apps/api/core';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { UniversalContextMenu, type ContextMenuItem } from '../shared/UniversalContextMenu';
 import { openSearchPanel } from '@codemirror/search';
+import { cleanOnPaste } from '../../lib/content-filters';
+import { appParts, saveActiveDocument } from '../../lib/app-parts';
 import { usePreviewFind } from '../../hooks/usePreviewFind';
 
 
@@ -37,9 +38,10 @@ export function EditorPane() {
   // Save As and reload-from-disk failures.
   const [saveError, setSaveError] = useState<string | null>(null);
   const savePanelOpen = useEditorStore((s) => s.savePanelOpen);
+  const { SavePanel, SidePanel } = appParts();
 
   // Save As — writes a copy to a user-chosen path that may be outside the
-  // library. Tab content is already DFD-stripped at the store boundary.
+  // workspace. Tab content was already cleaned on load (lib/content-filters).
   const [savedAsPath, setSavedAsPath] = useState<string | null>(null);
   const handleSaveAs = async () => {
     // Viewer tabs carry content: '' — the window-event path (Ctrl+Shift+S)
@@ -91,13 +93,8 @@ export function EditorPane() {
     return () => window.removeEventListener('marvelous:save-as', onSaveAs);
   });
 
-  if (!activeTab) {
-    return (
-      <div className="h-full bg-[var(--color-bg-editor)] flex items-center justify-center text-[11px] text-[var(--color-text-muted)]">
-        Select a file to edit
-      </div>
-    );
-  }
+  // With no document open the start screen stands here instead (App).
+  if (!activeTab) return null;
 
   // Viewer tabs (pdf/html) render an iframe pane and nothing else — this
   // early return structurally suppresses the externally-modified banner,
@@ -115,7 +112,7 @@ export function EditorPane() {
   const handleReloadFromDisk = async () => {
     if (!activeTab) return;
     try {
-      // reloadTab strips DFD layers at the store boundary.
+      // reloadTab cleans it on load, as openFile does.
       const content = await invoke<string>('read_file', { path: activeTab.path });
       useEditorStore.getState().reloadTab(activeTab.path, content);
       // Resolving the banner ends the reason the disk compare was open, so
@@ -246,7 +243,7 @@ export function EditorPane() {
               Renders in diff mode too (save-in-diff, operator ruling
               2026-08-01): the left compare pane is editable, so saving must
               not require closing the comparison. */}
-          {savePanelOpen && <SavePanel tab={activeTab} />}
+          {savePanelOpen && SavePanel && <SavePanel tab={activeTab} />}
 
           {/* Save As / reload error toast. */}
           {saveError && (
@@ -276,8 +273,8 @@ export function EditorPane() {
         </div>
 
         {/* Wikilinks + git history side panel — independent toggles, stack vertically */}
-        {sidePanelVisible && activeTab && (
-          <EditorSidePanel filePath={activeTab.path} />
+        {sidePanelVisible && activeTab && SidePanel && (
+          <SidePanel filePath={activeTab.path} />
         )}
       </div>
     </div>
@@ -310,6 +307,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
   usePreviewFind(previewScrollerRef);
   const [scrollLock, setScrollLock] = useState(false);
   const syncingRef = useRef(false);
+  const webPictures = useAppStore((s) => s.webPictures); // a change makes the editor anew
 
   useEffect(() => {
     if (!scrollLock || editorMode !== 'split') return;
@@ -349,7 +347,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
       editorScroller?.removeEventListener('scroll', onEditorScroll);
       preview.removeEventListener('scroll', onPreviewScroll);
     };
-  }, [scrollLock, editorMode]);
+  }, [scrollLock, editorMode, activeTabPath, webPictures]);
 
   // Determine which panels are visible (fixed order: edit/live, preview, chat).
   // Live mode mounts the editor with the live-preview plugin under a DISTINCT
@@ -368,7 +366,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
         className="h-full overflow-auto"
         onContextMenu={(e) => { e.preventDefault(); setPreviewCtx({ x: e.clientX, y: e.clientY }); }}
       >
-        <MarkdownPreview content={content} />
+        <MarkdownPreview content={content} baseFile={activeTabPath ?? undefined} />
       </div>
     ) });
   }
@@ -385,6 +383,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
     const dirty = useEditorStore.getState().tabs.find((t) => t.path === activeTabPath)?.dirty ?? false;
     const sel = view ? view.state.selection.main : null;
     const hasSelection = !!sel && !sel.empty;
+    const extra = appParts().editorMenuItems?.(activeTabPath) ?? [];
     const selectedText = view && sel && !sel.empty ? view.state.sliceDoc(sel.from, sel.to) : '';
     return [
       {
@@ -407,7 +406,8 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
           void navigator.clipboard.readText().then((text) => {
             if (!text) return;
             const cur = view.state.selection.main;
-            view.dispatch({ changes: { from: cur.from, to: cur.to, insert: text } });
+            const insert = activeTabPath && editorLanguageForPath(activeTabPath) === 'markdown' ? cleanOnPaste(text) : text;
+            view.dispatch({ changes: { from: cur.from, to: cur.to, insert } });
             view.focus();
           });
         },
@@ -420,6 +420,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
           view.focus();
         },
       },
+      ...(extra.length ? [{ label: '', action: () => {}, divider: true }, ...extra] : []),
       { label: '', action: () => {}, divider: true },
       {
         label: 'Find in document', icon: Search,
@@ -430,7 +431,7 @@ function ResizablePanels({ editorMode, isReadOnly, content }: ResizablePanelsPro
         // Read at click time rather than subscribed: this component does not
         // track the tab, and the menu is built the moment it opens.
         label: 'Save', icon: Save, disabled: !dirty || isReadOnly,
-        action: () => useEditorStore.getState().setSavePanelOpen(true),
+        action: saveActiveDocument,
       },
       {
         label: 'Show in system explorer', icon: ExternalLink,

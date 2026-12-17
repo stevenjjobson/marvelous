@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, type LucideIcon } from 'lucide-react';
 
 export interface ContextMenuItem {
   label: string;
@@ -10,6 +10,8 @@ export interface ContextMenuItem {
   /** When set, disabled items show greyed out with this tooltip instead of being hidden. */
   disabledReason?: string;
   divider?: boolean;
+  /** Asks a further question beside the menu instead of acting. */
+  submenu?: ContextMenuItem[];
 }
 
 interface UniversalContextMenuProps {
@@ -21,6 +23,7 @@ interface UniversalContextMenuProps {
 
 export function UniversalContextMenu({ x, y, items, onClose }: UniversalContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [openSub, setOpenSub] = useState<number | null>(null);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -61,6 +64,7 @@ export function UniversalContextMenu({ x, y, items, onClose }: UniversalContextM
   return (
     <div
       ref={ref}
+      data-menu
       style={{ left: adjustedX, top: adjustedY }}
       className="fixed z-[100] bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg py-1 min-w-[180px]"
     >
@@ -69,28 +73,46 @@ export function UniversalContextMenu({ x, y, items, onClose }: UniversalContextM
           return <div key={i} className="my-1 border-t border-[var(--color-border)]" />;
         }
         const Icon = item.icon;
-        return (
+        const row = (it: ContextMenuItem, key: number, onEnter?: () => void) => (
           <button
-            key={i}
+            key={key}
+            onMouseEnter={onEnter}
             onClick={() => {
-              if (!item.disabled) {
-                item.action();
+              if (it.submenu) {
+                setOpenSub(i);
+              } else if (!it.disabled) {
+                it.action();
                 onClose();
               }
             }}
-            disabled={item.disabled}
-            title={item.disabled ? item.disabledReason : undefined}
-            className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs transition-colors
-              ${item.danger
+            disabled={it.disabled}
+            title={it.disabled ? it.disabledReason : undefined}
+            className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs whitespace-nowrap transition-colors
+              ${it.danger
                 ? 'text-[var(--color-error)] hover:bg-[var(--color-error)]/10 cursor-pointer'
-                : item.disabled
+                : it.disabled
                   ? 'text-[var(--color-text-muted)] opacity-40 cursor-not-allowed'
                   : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] cursor-pointer'
               }`}
           >
-            {Icon && <Icon size={13} />}
-            {item.label}
+            {it === item && Icon && <Icon size={13} />}
+            <span className="max-w-[260px] truncate">{it.label}</span>
+            {it.submenu && <ChevronRight size={12} className="ml-auto -mr-1" />}
           </button>
+        );
+        if (!item.submenu) return row(item, i, () => setOpenSub(null));
+        return (
+          <div key={i} className="relative">
+            {row(item, 0, () => setOpenSub(i))}
+            {openSub === i && (
+              <div
+                className={`absolute -top-1 py-1 min-w-[120px] bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-[var(--radius-md)] shadow-lg
+                  ${adjustedX + 400 > window.innerWidth ? 'right-full' : 'left-full'}`}
+              >
+                {item.submenu.map((sub, k) => row(sub, k))}
+              </div>
+            )}
+          </div>
         );
       })}
     </div>

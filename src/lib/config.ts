@@ -1,5 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { useAppStore } from '../stores/appStore';
+import type { ThemeName } from './types';
+
+/** Apply the look saved in config.json: theme, fonts and ligatures. */
+export function applyLookConfig(cfg: Record<string, unknown>): void {
+  const s = useAppStore.getState();
+  if (typeof cfg.theme === 'string') s.setTheme(cfg.theme as ThemeName);
+  if (typeof cfg.ui_font === 'string') s.setUiFont(cfg.ui_font);
+  if (typeof cfg.editor_font === 'string') s.setEditorFont(cfg.editor_font);
+  if (typeof cfg.preview_font === 'string') s.setPreviewFont(cfg.preview_font);
+  if (typeof cfg.editor_ligatures === 'boolean') s.setEditorLigatures(cfg.editor_ligatures);
+}
 
 // Serialize writes: load→spread→save is not atomic, so two concurrent
 // patches (e.g. a font pick racing a recording-mode choice) could each load

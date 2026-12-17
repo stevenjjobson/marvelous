@@ -23,9 +23,14 @@ export interface PanZoomOptions {
   requireModifier?: boolean;
   minScale?: number;
   maxScale?: number;
+  /** A surface with no edges: it pans anywhere at any scale, a bare wheel pans
+   *  and Ctrl+wheel zooms. It also takes the wheel before anything inside it,
+   *  so a diagram lying on the surface does not zoom on its own. */
+  free?: boolean;
   /** Seed state — used to restore a diagram's zoom after its DOM was recycled. */
   initial?: PanZoomState;
-  /** Fires on every scale change and at the end of every drag. Drives both the
+  /** Fires on every scale change and at the end of every drag, and throughout a
+   *  drag on a free surface. Drives both the
    *  zoom-state persistence write-back and the host's reset-button visibility. */
   onChange?: (state: PanZoomState) => void;
 }
@@ -34,6 +39,9 @@ export interface PanZoomHandle {
   reset: () => void;
   detach: () => void;
   getState: () => PanZoomState;
+  setState: (state: PanZoomState) => void;
+  /** Zoom by a factor about the middle of the viewport. */
+  zoomBy: (factor: number) => void;
 }
 
 export function attachPanZoom(
@@ -44,8 +52,10 @@ export function attachPanZoom(
   const minScale = opts.minScale ?? 1;
   const maxScale = opts.maxScale ?? 8;
   const requireModifier = opts.requireModifier ?? true;
+  const free = opts.free ?? false;
+  const restScale = free ? 1 : minScale;
 
-  let scale = opts.initial?.scale ?? minScale;
+  let scale = opts.initial?.scale ?? restScale;
   let tx = opts.initial?.tx ?? 0;
   let ty = opts.initial?.ty ?? 0;
 
@@ -70,6 +80,7 @@ export function attachPanZoom(
   }
 
   function canPan(): boolean {
+    if (free) return true;
     const { w, h } = painted();
     // Half-pixel slack: at fit the two are equal and rounding shouldn't offer a
     // grab cursor for a pan that can't move anything.
@@ -77,6 +88,7 @@ export function attachPanZoom(
   }
 
   function clamp(): void {
+    if (free) return;
     const { w, h } = painted();
     const limX = viewport.clientWidth - w;
     const limY = viewport.clientHeight - h;
@@ -116,6 +128,19 @@ export function attachPanZoom(
   }
 
   function onWheel(e: WheelEvent): void {
+    if (free) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.ctrlKey && !e.metaKey) {
+        // Shift turns a plain mouse wheel sideways, as everywhere else.
+        const sideways = e.shiftKey && e.deltaX === 0;
+        tx -= sideways ? e.deltaY : e.deltaX;
+        ty -= sideways ? 0 : e.deltaY;
+        apply();
+        emit();
+        return;
+      }
+    }
     if (requireModifier && !e.ctrlKey && !e.metaKey) return; // let the page scroll
     e.preventDefault();
     zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.002));
@@ -128,7 +153,7 @@ export function attachPanZoom(
   let gestureZoom = 1;
 
   function onPointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || !canPan()) return;
+    if ((e.button !== 0 && !(free && e.button === 1)) || !canPan()) return;
     // Never start a pan from a control inside the viewport. Cancelling
     // pointerdown suppresses the compatibility mouse events derived from it —
     // click included — so capturing here would silently swallow the click of
@@ -152,6 +177,8 @@ export function attachPanZoom(
     lastY = e.clientY;
     clamp();
     apply();
+    // A free surface draws its backdrop from this, so it has to keep up.
+    if (free) emit();
   }
 
   function endDrag(): void {
@@ -163,7 +190,7 @@ export function attachPanZoom(
   }
 
   function reset(): void {
-    scale = minScale;
+    scale = restScale;
     tx = 0;
     ty = 0;
     clamp();
@@ -171,12 +198,12 @@ export function attachPanZoom(
     emit();
   }
 
-  viewport.addEventListener('wheel', onWheel, { passive: false });
+  viewport.addEventListener('wheel', onWheel, { passive: false, capture: free });
   viewport.addEventListener('pointerdown', onPointerDown);
   viewport.addEventListener('pointermove', onPointerMove);
   viewport.addEventListener('pointerup', endDrag);
   viewport.addEventListener('pointercancel', endDrag);
-  viewport.addEventListener('dblclick', reset);
+  if (!free) viewport.addEventListener('dblclick', reset);
 
   clamp();
   apply();
@@ -184,9 +211,19 @@ export function attachPanZoom(
   return {
     reset,
     getState: () => ({ scale, tx, ty }),
+    setState(state) {
+      ({ scale, tx, ty } = state);
+      clamp();
+      apply();
+      emit();
+    },
+    zoomBy(factor) {
+      const r = viewport.getBoundingClientRect();
+      zoomAt(r.left + r.width / 2, r.top + r.height / 2, factor);
+    },
     detach() {
       endDrag();
-      viewport.removeEventListener('wheel', onWheel);
+      viewport.removeEventListener('wheel', onWheel, { capture: free });
       viewport.removeEventListener('pointerdown', onPointerDown);
       viewport.removeEventListener('pointermove', onPointerMove);
       viewport.removeEventListener('pointerup', endDrag);

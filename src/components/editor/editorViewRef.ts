@@ -14,13 +14,28 @@
 import type { EditorView } from '@codemirror/view';
 
 let activeView: EditorView | null = null;
+let activePath: string | null = null;
 
-export function setActiveEditorView(view: EditorView | null): void {
+export function setActiveEditorView(view: EditorView, path: string): void {
   activeView = view;
+  activePath = path;
 }
 
+/** Null between one editor and the next, too: each tab has its own, and the
+ *  one just left is off the page before the new one is on it. */
 export function getActiveEditorView(): EditorView | null {
-  return activeView;
+  return activeView?.dom.isConnected ? activeView : null;
+}
+
+/** The editor showing this document, waited for while it is on its way. Null
+ *  when none comes, as while the document is being compared. */
+export async function editorShowing(path: string): Promise<EditorView | null> {
+  for (let tries = 0; tries < 100; tries++) {
+    const view = getActiveEditorView();
+    if (view && activePath === path) return view;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
 }
 
 export function clearActiveEditorView(view: EditorView): void {

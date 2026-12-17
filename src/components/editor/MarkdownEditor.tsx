@@ -1,9 +1,10 @@
-import CodeMirror from '@uiw/react-codemirror';
+import CodeMirror, { ExternalChange } from '@uiw/react-codemirror';
+import { isolateHistory } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { yaml } from '@codemirror/lang-yaml';
 import { EditorView, Decoration, type DecorationSet, WidgetType, hoverTooltip, gutter, GutterMarker, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view';
-import { RangeSetBuilder, StateField, StateEffect, EditorSelection, Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { RangeSetBuilder, StateField, StateEffect, EditorSelection, EditorState, Prec, type Extension, type Range } from '@codemirror/state';
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { search, SearchQuery, setSearchQuery, openSearchPanel, searchPanelOpen, getSearchQuery } from '@codemirror/search';
 import type { LiveFind } from '../../lib/rendered-find';
@@ -13,11 +14,12 @@ import { tags as t } from '@lezer/highlight';
 import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, editorLanguageForPath, type EditorLanguage } from '../../stores/editorStore';
 import { useAppStore } from '../../stores/appStore';
-import { useWorkspaceStore } from '../../stores/workspaceStore';
-import { togglePalette } from '../../lib/palette';
+import { appParts } from '../../lib/app-parts';
 import { setActiveEditorView, clearActiveEditorView } from './editorViewRef';
+import { keepState, resumeState } from '../../lib/editor-states';
 import { openFileByPath } from '../../lib/open-file';
-import { stripDfdLayers } from '../../lib/dfd';
+import { cleanOnLoad, cleanOnPaste } from '../../lib/content-filters';
+import { linkTargets } from '../../lib/link-targets';
 import { classifySourceLine } from '../../lib/markdown-line';
 import { basename } from '../../lib/path';
 import { wikilinkRe, resolveWikilink } from '../../lib/wikilink';
@@ -29,7 +31,9 @@ import {
   knownMermaidHeight, recordMermaidHeight, prewarmMermaid,
 } from '../../lib/mermaid-render';
 import { recordWidgetHeight, knownWidgetHeight } from '../../lib/widget-heights';
-import { isBlocked as imageBlocked, approveRemoteImage, imageHost } from '../../lib/remote-images';
+import { embeddable, embedObject, decodeAddress, type Embed } from '../../lib/object-embed';
+import { objectTypeFor } from '../../lib/object-types';
+import { isBlocked as imageBlocked, approveRemoteImage, imageHost, imageSource, isRemoteImage } from '../../lib/remote-images';
 import { attachPanZoom, type PanZoomHandle, type PanZoomState } from '../../lib/pan-zoom';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useMemo, useEffect, useRef, useState } from 'react';
@@ -404,6 +408,12 @@ export const editorTheme = EditorView.theme({
     maxWidth: '100%',
     verticalAlign: 'top',
   },
+  '.cm-lp-embed': {
+    display: 'inline-block',
+    width: '100%',
+    verticalAlign: 'top',
+    cursor: 'default',
+  },
   '.cm-lp-img': {
     maxWidth: '100%',
     maxHeight: `${LP_IMG_MAX_HEIGHT}px`,
@@ -605,9 +615,9 @@ export const editorTheme = EditorView.theme({
   },
 });
 
-// DFD layers are stripped at the tab boundary (editorStore.openFile /
-// reloadTab via src/lib/dfd.ts), so the document never contains them and
-// no masking decoration is needed.
+// Machine-written layers an app knows how to remove are removed on load
+// (editorStore.openFile / reloadTab via lib/content-filters), so the document
+// never contains them and no masking decoration is needed.
 
 // ── Wikilink autocomplete ──
 // Reads the store's list at the moment of typing. A copy kept here loaded once
@@ -621,7 +631,7 @@ function wikilinkCompletion(context: CompletionContext): CompletionResult | null
   const prefix = match.text.slice(2).toLowerCase(); // text after [[
   const from = match.from + 2; // position after [[
 
-  const options = useWorkspaceStore.getState().markdownFiles
+  const options = linkTargets()
     .map((f) => f.title)
     .filter(name => name.toLowerCase().includes(prefix))
     .slice(0, 20)
@@ -641,18 +651,11 @@ const wikilinkAutocomplete = autocompletion({
 });
 
 // ── Wikilink resolution (shared by the hover preview + live-preview click) ──
-// Fetches the list; the MATCHING RULE lives in lib/wikilink, so the preview
-// pane and the rename rewriter decide the same way this does.
-// list_markdown_files walks the whole folder tree recursively, and `title` is
-// the filename stem — the wikilink target form.
+// Asks the app's link targets (lib/link-targets), as Preview does; the
+// MATCHING RULE lives in lib/wikilink, so the preview pane and the rename
+// rewriter decide the same way this does.
 async function resolveWikilinkFile(target: string): Promise<MarkdownFileEntry | null> {
-  let files: MarkdownFileEntry[];
-  try {
-    files = await invoke<MarkdownFileEntry[]>('list_markdown_files');
-  } catch {
-    return null;
-  }
-  return resolveWikilink(target, files);
+  return resolveWikilink(target, linkTargets());
 }
 
 // ── Wikilink hover preview ──
@@ -694,8 +697,8 @@ const wikilinkHover = hoverTooltip((view, pos) => {
         })
         .then((content) => {
           if (cancelled || !content) return;
-          // DFD layers via the shared strip, then drop frontmatter for the preview
-          let body = stripDfdLayers(content);
+          // Cleaned as a tab is on load, then frontmatter dropped for the preview
+          let body = cleanOnLoad(content);
           if (body.startsWith('---')) {
             const endIdx = body.indexOf('\n---\n', 4);
             if (endIdx > 0) body = body.slice(endIdx + 5);
@@ -779,8 +782,12 @@ const editorTopLineTracker = EditorView.domEventHandlers({
 // a caret that stayed put.
 const cursorTracker = EditorView.updateListener.of((u) => {
   if (!u.selectionSet && !u.docChanged && !u.viewportChanged && !u.focusChanged) return;
-  const sel = u.state.selection.main;
-  const line = u.state.doc.lineAt(sel.head);
+  publishCursor(u.state);
+});
+
+function publishCursor(state: EditorState): void {
+  const sel = state.selection.main;
+  const line = state.doc.lineAt(sel.head);
   const next = {
     line: line.number,
     col: sel.head - line.from + 1,
@@ -791,7 +798,13 @@ const cursorTracker = EditorView.updateListener.of((u) => {
   if (!cur || cur.line !== next.line || cur.col !== next.col || cur.selected !== next.selected) {
     s.setCursor(next);
   }
-});
+}
+
+// Text that arrives from outside (a reload, a restore) is a step of its own in
+// the undo history. Merged with what was typed just before or after, one Ctrl+Z
+// would take back both.
+const outsideChangesStandAlone = EditorState.transactionExtender.of((tr) =>
+  tr.annotation(ExternalChange) ? { annotations: isolateHistory.of('full') } : null);
 
 // How many matches the live search has in THIS document — read from
 // CodeMirror's own search state, the same source the minimap ticks and the
@@ -1041,7 +1054,7 @@ const gutterToggleKeymap = Prec.highest(keymap.of([
 // with the window handler preventDefaulting it. Returning true ends CM's
 // dispatch for this key, whatever else had claimed it.
 const paletteKeymap = Prec.highest(keymap.of([
-  { key: 'Ctrl-k', run: () => { togglePalette(); return true; }, preventDefault: true },
+  { key: 'Ctrl-k', run: () => { appParts().togglePalette?.(); return true; }, preventDefault: true },
 ]));
 
 const structureGutter = gutter({
@@ -1140,8 +1153,7 @@ const imageDataUrlCache = new Map<string, string>();
 // Inline image render for a markdown `![alt](src)` in live-preview. `data:` URLs
 // load directly; local/relative paths are resolved + read to a data URL by the
 // read_image_data_url command (the webview can't load local files); remote
-// http(s) URLs are held behind a click (lib/remote-images) because fetching one
-// reaches a host the reader never chose to contact. On any failure it degrades
+// ones go through lib/remote-images, which may have them wait for a click. On any failure it degrades
 // to an alt-text placeholder, never a broken-image icon.
 class ImageWidget extends WidgetType {
   url: string;
@@ -1152,7 +1164,7 @@ class ImageWidget extends WidgetType {
    *  as a single line tall where it renders hundreds of pixels — the largest
    *  single height error a document can carry. Reported once measured. */
   get key() { return `img|${this.url}`; }
-  get estimatedHeight() { return knownWidgetHeight(this.key) ?? -1; }
+  get estimatedHeight() { return imageBlocked(this.url) ? -1 : knownWidgetHeight(this.key) ?? -1; }
   toDOM(view: EditorView) {
     // STABLE ROOT, swapped children — never replace this element itself.
     // CodeMirror's DOMObserver ignores a mutation whose target resolves to a
@@ -1171,9 +1183,8 @@ class ImageWidget extends WidgetType {
     const fallback = (err?: unknown) => {
       const span = document.createElement('span');
       span.className = 'cm-lp-img-fallback';
-      span.textContent = err
-        ? `🖼 ${this.alt || this.url} — ${err instanceof Error ? err.message : String(err)}`
-        : `🖼 ${this.alt || this.url}`;
+      const name = objectTypeFor(this.url) ? `🖼 ${this.alt || this.url}` : `![${this.alt}](${this.url})`;
+      span.textContent = err ? `${name} — ${err instanceof Error ? err.message : String(err)}` : name;
       wrap.replaceChildren(span);
     };
     img.onerror = () => fallback();
@@ -1195,8 +1206,8 @@ class ImageWidget extends WidgetType {
       });
     };
     const load = () => {
-      if (/^(https?:|data:)/i.test(this.url)) {
-        img.src = this.url;
+      if (isRemoteImage(this.url) || /^data:/i.test(this.url)) {
+        img.src = imageSource(this.url);
       } else {
         const base = useEditorStore.getState().activeTabPath ?? '';
         const key = `${base}|${this.url}`;
@@ -1204,14 +1215,14 @@ class ImageWidget extends WidgetType {
         if (cached) {
           img.src = cached;
         } else {
-          invoke<string>('read_image_data_url', { baseFile: base, src: this.url })
+          invoke<string>('read_image_data_url', { baseFile: base, src: decodeAddress(this.url) })
             .then((dataUrl) => { imageDataUrlCache.set(key, dataUrl); img.src = dataUrl; })
             .catch((e) => fallback(e));
         }
       }
     };
-    // A remote image is not fetched until the reader asks for it — see
-    // lib/remote-images. The placeholder replaces itself with the <img>, so
+    // With web pictures off, one is not fetched until the reader asks for it —
+    // see lib/remote-images. The placeholder replaces itself with the <img>, so
     // the onload measurement above still runs and the height map learns the
     // real height exactly as it did before; it just learns it later.
     if (imageBlocked(this.url)) {
@@ -1236,6 +1247,90 @@ class ImageWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+/** Sound that goes on while its line is out of sight. The editor only keeps what
+ *  is near the screen, and a recording is what one listens to while writing
+ *  further down. Given back when its line returns, and stopped when the line or
+ *  the document goes. */
+const stillSounding = ViewPlugin.fromClass(class {
+  away = new Map<string, Embed>();
+  view: EditorView;
+  closed = false;
+  constructor(view: EditorView) { this.view = view; }
+  leave(url: string, embed: Embed) {
+    if (this.closed || !embed.sounding() || !this.view.state.doc.toString().includes(url)) { embed.destroy(); return; }
+    this.away.get(url)?.destroy();
+    this.away.set(url, embed);
+  }
+  back(url: string): Embed | undefined {
+    const embed = this.away.get(url);
+    this.away.delete(url);
+    return embed;
+  }
+  update(u: ViewUpdate) {
+    if (!u.docChanged || this.away.size === 0) return;
+    const text = u.state.doc.toString();
+    for (const [url, embed] of this.away) {
+      if (!text.includes(url)) { embed.destroy(); this.away.delete(url); }
+    }
+  }
+  destroy() {
+    this.closed = true;
+    for (const embed of this.away.values()) embed.destroy();
+  }
+});
+
+const embeds = new WeakMap<HTMLElement, { embed: Embed; view: EditorView; file: string | null }>();
+
+/** Audio, video or a PDF in the document (lib/object-embed). */
+class EmbedWidget extends WidgetType {
+  url: string;
+  alt: string;
+  constructor(url: string, alt: string) { super(); this.url = url; this.alt = alt; }
+  eq(other: EmbedWidget) { return other.url === this.url && other.alt === this.alt; }
+  get key() { return `object|${this.url}`; }
+  get estimatedHeight() { return knownWidgetHeight(this.key) ?? -1; }
+  toDOM(view: EditorView) {
+    // A stable root, for the reason ImageWidget gives.
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-lp-embed';
+    if (/^https?:/i.test(this.url)) {
+      const gate = document.createElement('button');
+      gate.type = 'button';
+      gate.className = 'cm-lp-img-gate';
+      gate.textContent = `▶ Open ${this.alt || basename(this.url)} on ${imageHost(this.url)}`;
+      gate.title = this.url;
+      gate.onclick = (e) => { e.preventDefault(); void openExternal(this.url); };
+      wrap.append(gate);
+      return wrap;
+    }
+    const file = useEditorStore.getState().activeTabPath;
+    const embed = view.plugin(stillSounding)?.back(this.url)
+      ?? embedObject(this.url, this.alt, file ?? '', {
+        height: knownWidgetHeight(this.key),
+        onSized: () => view.requestMeasure({
+          read: () => wrap.getBoundingClientRect().height,
+          write: (h: number) => {
+            recordWidgetHeight(this.key, h);
+            announceLayoutFacts(view);
+          },
+        }),
+      });
+    embeds.set(wrap, { embed, view, file });
+    wrap.append(embed.dom);
+    return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    const here = embeds.get(dom);
+    if (!here) return;
+    embeds.delete(dom);
+    const plugin = here.view.plugin(stillSounding);
+    // Another document may have taken this one's place in the same editor.
+    if (plugin && here.file === useEditorStore.getState().activeTabPath) plugin.leave(this.url, here.embed);
+    else here.embed.destroy();
+  }
+  ignoreEvent() { return true; }
+}
+
 // ── Live-preview editing (Phase 14.3 Track 5d) ──
 // Obsidian-style inline render WHILE editing: markdown marks are hidden and the
 // content is styled (headings sized, bold/italic/strike, inline code), with the
@@ -1255,7 +1350,7 @@ class ImageWidget extends WidgetType {
 //    line-height absorbs) to avoid viewport measure-staleness on fast scroll.
 
 // Editable-body bounds: exclude YAML frontmatter (top) so live-preview never
-// decorates it. (DFD tails no longer exist in-doc — stripped at tab boundary.)
+// decorates it.
 // Char offsets in the doc string ARE CodeMirror positions.
 function liveBodyBounds(state: EditorState): { from: number; to: number } {
   const text = state.doc.toString();
@@ -1471,8 +1566,12 @@ function buildLivePreview(view: EditorView): { decorations: DecorationSet; atoms
             // active line (reveal raw to edit). Local paths resolve via the backend.
             if (!reveal) {
               const text = state.doc.sliceString(node.from, node.to);
-              const im = /^!\[([^\]]*)\]\(\s*([^)\s]+)/.exec(text);
-              if (im) hide.push(Decoration.replace({ widget: new ImageWidget(im[2], im[1]) }).range(node.from, node.to));
+              const im = /^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))/.exec(text);
+              const url = im?.[2] ?? im?.[3];
+              if (im && url) {
+                const widget = embeddable(url) ? new EmbedWidget(url, im[1]) : new ImageWidget(url, im[1]);
+                hide.push(Decoration.replace({ widget }).range(node.from, node.to));
+              }
             }
             return;
           }
@@ -2027,7 +2126,7 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
       // contacted every host it mentioned, including for images the reader
       // never scrolled to. Skipped without marking it requested, so the pass
       // picks the image up normally once the reader approves it.
-      if (imageBlocked(url)) continue;
+      if (imageBlocked(url) || embeddable(url)) continue;
       const key = `imgwarm|${url}`;
       if (this.requested.has(key) || knownWidgetHeight(`img|${url}`) !== null) continue;
       if (started >= PREWARM_PER_PASS) { remaining = true; break; }
@@ -2035,15 +2134,15 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
       started++;
       const img = new Image();
       img.onload = () => record(url, img);
-      if (/^(https?:|data:)/i.test(url)) {
-        img.src = url;
+      if (isRemoteImage(url) || /^data:/i.test(url)) {
+        img.src = imageSource(url);
       } else {
         const base = useEditorStore.getState().activeTabPath ?? '';
         const cacheKey = `${base}|${url}`;
         const cached = imageDataUrlCache.get(cacheKey);
         if (cached) img.src = cached;
         else {
-          invoke<string>('read_image_data_url', { baseFile: base, src: url })
+          invoke<string>('read_image_data_url', { baseFile: base, src: decodeAddress(url) })
             .then((dataUrl) => { imageDataUrlCache.set(cacheKey, dataUrl); img.src = dataUrl; })
             .catch(() => {}); // unreadable image stays a placeholder
         }
@@ -2107,7 +2206,7 @@ const mermaidPrewarm = ViewPlugin.fromClass(class {
   }
 });
 
-const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, livePreviewClicks, mermaidPrewarm];
+const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, livePreviewClicks, mermaidPrewarm, stillSounding];
 
 /**
  * Build the canonical markdown-editor extension set used by
@@ -2115,11 +2214,11 @@ const livePreviewExtensions: Extension[] = [livePreviewPlugin, liveBlockField, l
  * embedded editors (e.g. `InlineFileEditor` in the WORK Bootstrap tab).
  *
  * Extracted Pass 1 of the WORK home redesign (2026-04-22). Centralizes
- * the DFD masking + wikilink autocomplete/hover behavior so in-tab
+ * the wikilink autocomplete/hover behavior so in-tab
  * editors don't drift from the main editor. The `readOnly` flag mirrors
  * `MarkdownEditor`'s prop: when true, the wikilink autocomplete is
- * dropped (typing-triggered, only useful in edit mode) but the DFD mask
- * and hover preview remain for read-time navigation.
+ * dropped (typing-triggered, only useful in edit mode) but the hover
+ * preview remains for read-time navigation.
  *
  * The `language` axis (default 'markdown') keys the document parser by
  * file type — derive it with `editorLanguageForPath(path)`. The 'yaml'
@@ -2223,6 +2322,7 @@ export function buildMarkdownExtensions(
     gutterToggleKeymap,
     paletteKeymap,
     ...(readOnly ? [] : [wikilinkAutocomplete]),
+    EditorView.clipboardInputFilter.of(cleanOnPaste),
     wikilinkHover,
   ];
 }
@@ -2275,7 +2375,8 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
   useEffect(() => {
     if (!pendingReveal || pendingReveal.path !== activeTabPath) return;
     const view = viewRef.current;
-    if (!view) return;
+    // Off the page: the last tab's editor, with this one's still to come.
+    if (!view?.dom.isConnected) return;
     const doc = view.state.doc;
     const term = pendingReveal.query ?? '';
     const needle = term.toLowerCase();
@@ -2289,7 +2390,7 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
 
     if (pendingReveal.line !== null) {
       // The reported line is a HINT. It indexes the file ON DISK, while this
-      // buffer is stripDfdLayers output — on a DFD-managed file the two number
+      // buffer is cleanOnLoad output — where that removed lines, the two number
       // the same document differently, by however many layer lines were
       // removed above it. The file can also have been edited between the walk
       // and the click. So: trust the line if the term is on it, otherwise take
@@ -2385,6 +2486,32 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
     return () => { cancelled = true; };
   }, [activeTabPath, language]);
 
+  // CodeMirror only ever holds \n. Given anything else it would take its own
+  // text for out of date and replace all of it, as an edit to undo.
+  const content = activeTab?.content ?? '';
+  const value = useMemo(() => content.replace(/\r\n?/g, '\n'), [content]);
+  // Turning web pictures on or off makes the editor anew, where it was: what it
+  // has drawn (pictures, table cells, diagrams) was drawn under the other rule.
+  const webPictures = useAppStore((s) => s.webPictures);
+  const lastPictures = useRef(webPictures);
+  const wasAt = useRef<ReturnType<EditorView['scrollSnapshot']> | null>(null);
+  if (lastPictures.current !== webPictures) {
+    lastPictures.current = webPictures;
+    wasAt.current = viewRef.current?.scrollSnapshot() ?? null;
+  }
+
+  // Read once, as the editor for this tab is made.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const resumed = useMemo(() => (activeTabPath ? resumeState(activeTabPath, value) : undefined), [activeTabPath, webPictures]);
+  // Following a link in the text changes the tab from inside the editor, and
+  // the next one should have the keyboard the last one had.
+  const lastPath = useRef(activeTabPath);
+  const hadFocus = useRef(false);
+  if (lastPath.current !== activeTabPath) {
+    lastPath.current = activeTabPath;
+    hadFocus.current = viewRef.current?.hasFocus ?? false;
+  }
+
   const minimapMode = useAppStore((s) => s.minimapMode);
   const minimap = MINIMAP_MODES[minimapMode] ?? 'off';
   const extensions = useMemo(
@@ -2394,10 +2521,14 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
       editorTopLineTracker,
       cursorTracker,
       searchCountTracker,
+      outsideChangesStandAlone,
+      EditorView.updateListener.of((u) => {
+        if (activeTabPath && (u.docChanged || u.selectionSet)) keepState(activeTabPath, u.state);
+      }),
       ...(livePreview && language === 'markdown' ? livePreviewExtensions : []),
-      // Minimap for all languages. Its geometry is honest now that DFD
-      // layers are stripped at the tab boundary (the dominant distortion was
-      // hidden-but-present masked lines); residual wrap drift on long prose
+      // Minimap for all languages. Its geometry is honest because the
+      // document holds no hidden-but-present lines (the dominant distortion
+      // once was masked lines); residual wrap drift on long prose
       // lines is proportional and minor.
       ...(minimap === 'off' ? [] : [minimapFor(minimap, livePreview)]),
     ],
@@ -2409,10 +2540,25 @@ export function MarkdownEditor({ readOnly = false, livePreview = false }: Markdo
   return (
     <div data-zoom-region="editor" className="h-full">
       <CodeMirror
-        value={activeTab.content}
+        // An editor for each tab, never one passed between them.
+        key={`${activeTab.path}|${webPictures}`}
+        value={value}
+        initialState={resumed}
         theme="none"
         extensions={extensions}
-        onCreateEditor={(view) => { viewRef.current = view; setActiveEditorView(view); resumeFind(view); setReadyView(view); }}
+        onCreateEditor={(view) => {
+          viewRef.current = view;
+          setActiveEditorView(view, activeTab.path);
+          publishCursor(view.state);
+          // It starts at the top, and says so only once it scrolls.
+          useEditorStore.getState().setEditorTopLine(0);
+          resumeFind(view);
+          if (wasAt.current) view.dispatch({ effects: wasAt.current });
+          wasAt.current = null;
+          if (hadFocus.current) view.focus();
+          hadFocus.current = false;
+          setReadyView(view);
+        }}
         readOnly={readOnly}
         editable={!readOnly}
         onChange={(value) => {

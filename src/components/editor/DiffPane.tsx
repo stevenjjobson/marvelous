@@ -11,7 +11,7 @@ import { useEditorStore, editorLanguageForPath, type CompareState } from '../../
 import { useAppStore } from '../../stores/appStore';
 import { editorTheme } from './MarkdownEditor';
 import { cleanForDiff, computeLineDiff, computeLineMaps, computeHunks, type Hunk } from '../../lib/diff';
-import { stripDfdLayers } from '../../lib/dfd';
+import { cleanOnLoad } from '../../lib/content-filters';
 
 // ── Module-level constants (never recreated) ──
 
@@ -238,7 +238,7 @@ export function DiffPane({ compare }: { compare: CompareState }) {
 
   // The editable left pane writes straight through to the tab store — the
   // pane already live-tracks the tab, and the value round-trip no-ops on
-  // @uiw's equality check (the doc is the LF/DFD-clean fixed point).
+  // @uiw's equality check (the doc is the LF, load-cleaned fixed point).
   // Stable identity: onChange sits in @uiw's reconfigure dep array.
   const onLeftChange = useCallback((value: string) => {
     useEditorStore.getState().updateTabContent(compare.path, value);
@@ -257,12 +257,12 @@ export function DiffPane({ compare }: { compare: CompareState }) {
     const store = useEditorStore.getState();
     const tab = store.tabs.find((t) => t.path === compare.path);
     if (!tab) return;
-    // Debug assertion — the DFD half of the tab's always-clean invariant.
+    // Debug assertion — the load-cleaning half of the tab's always-clean invariant.
     // (EOL is deliberately NOT asserted: an untouched CRLF tab legitimately
     // differs from cleanForDiff output, and the LF write-back is what any
     // first keystroke does.)
-    if (stripDfdLayers(tab.content) !== tab.content) {
-      console.warn('DiffPane: tab content is not DFD-clean — hunk apply skipped');
+    if (cleanOnLoad(tab.content) !== tab.content) {
+      console.warn('DiffPane: tab content is not load-clean — hunk apply skipped');
       return;
     }
     // Content-equality guard, not length: hunk offsets are meaningless
@@ -392,7 +392,7 @@ export function DiffPane({ compare }: { compare: CompareState }) {
     // flex-1 min-w-0: this renders inside EditorPane's flex row — without a
     // grow claim the pane's width collapses to content (the absolute-inset
     // editor wrappers contribute ZERO intrinsic width).
-    <div className="flex-1 min-w-0 h-full flex flex-col">
+    <div data-zoom-region="editor" className="flex-1 min-w-0 h-full flex flex-col">
       {/* Header: left = current (green), right = commit (red) */}
       <div className="flex border-b border-[var(--color-border)] text-[9px] shrink-0">
         <div className="flex-1 px-3 py-1.5 text-[var(--color-success)] font-mono truncate border-r border-[var(--color-border)]">

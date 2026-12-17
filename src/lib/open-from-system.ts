@@ -1,35 +1,24 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { configHydrated } from './hydration';
 import { openFileByPath } from './open-file';
-import { useWorkspaceStore } from '../stores/workspaceStore';
 
-const dirname = (p: string) => p.slice(0, Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')));
+// Files handed to the app by Windows: a double-click on an associated file,
+// "Open with", or a path on the command line. The backend queues them; this
+// opens them. How a file from outside is opened is the app's choice (the
+// full app makes it a guest of the open workspace), so the opener can be
+// replaced at startup. The default opens it as the document.
 
-/**
- * Open a file handed to us by the OS (file association / "Open with"): the
- * document is a GUEST — it opens as a tab and gets revealed in the Explorer
- * sidebar, but the active workspace, its git bar, and last_workspace stay
- * untouched (operator ruling 2026-07-29). Only when NO workspace is open
- * does the file's parent become the workspace (the editor area renders
- * inside a workspace). Ordering is load-bearing in that case: openWorkspace
- * clears selectedFilePath, so the switch must complete before openFileByPath.
- */
-export async function openFromSystem(path: string): Promise<void> {
-  await configHydrated;
-  const ws = useWorkspaceStore.getState();
-  const parent = dirname(path);
-  if (!ws.workspace) await ws.openWorkspaceAndRemember(parent);
-  await openFileByPath(path);
-  useWorkspaceStore.getState().setSidebarMode('explorer');
-  await useWorkspaceStore.getState().expandExplorerTo(parent);
+let openLaunched: (path: string) => Promise<void> = (path) => openFileByPath(path);
+
+export function setLaunchOpener(open: (path: string) => Promise<void>): void {
+  openLaunched = open;
 }
 
 /** Drain the backend's pending-open queue (argv + single-instance pushes). */
 export async function drainLaunchFiles(): Promise<void> {
   try {
     const paths = await invoke<string[]>('take_launch_files');
-    for (const p of paths) await openFromSystem(p);
+    for (const p of paths) await openLaunched(p);
   } catch (err) {
     console.error('Failed to drain launch files:', err);
   }

@@ -49,7 +49,7 @@ export function OutlineBar({ content }: { content: string }) {
   }, [content]);
 
   // Searchable body lines (full-doc line numbers), excluding frontmatter, the
-  // DFD compressed tail, and blank lines.
+  // machine-written compressed tail some files carry, and blank lines.
   const lineItems = useMemo<LineItem[]>(() => {
     const all = content.split('\n');
     let fmEnd = -1;

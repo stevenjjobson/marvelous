@@ -2,6 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Where a document's pictures and films may come from. Any address beginning
+      http://asset. is answered by Tauri's asset protocol, whose paths can lead
+      to another computer, and Windows signs in to that computer by itself. So
+      plain http is no source for pictures, by link, by redirect or inside a
+      diagram. Here as well as in tauri.conf.json, whose policy is not applied
+      under `tauri dev`.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob: https:; media-src 'self' data: blob: asset: http://asset.localhost; font-src 'self' data:" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Marvelous</title>
   </head>

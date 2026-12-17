@@ -2,10 +2,10 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Marvelous",
   "version": "0.1.0",
-  "identifier": "com.marvelous.reader",
+  "identifier": "com.marvelous.viewer",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:5174",
+    "devUrl": "http://localhost:5175",
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build"
   },
@@ -25,10 +25,12 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: asset: https: http:; media-src 'self' data: blob: asset:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; frame-src 'self' asset: http://asset.localhost https://asset.localhost; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http://asset.localhost https://asset.localhost; frame-src 'self' asset: http://asset.localhost https://asset.localhost; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "**"
+        ]
       }
     }
   },
@@ -36,9 +38,33 @@
     "active": true,
     "targets": "all",
     "fileAssociations": [
-      { "ext": ["md", "markdown"], "name": "Marvelous.Markdown", "description": "Markdown Document", "mimeType": "text/markdown", "role": "Editor" },
-      { "ext": ["yaml", "yml"], "name": "Marvelous.YAML", "description": "YAML Document", "role": "Editor" },
-      { "ext": ["toml"], "name": "Marvelous.TOML", "description": "TOML Document", "role": "Editor" }
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Marvelous.Markdown",
+        "description": "Markdown Document",
+        "mimeType": "text/markdown",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "yaml",
+          "yml"
+        ],
+        "name": "Marvelous.YAML",
+        "description": "YAML Document",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "toml"
+        ],
+        "name": "Marvelous.TOML",
+        "description": "TOML Document",
+        "role": "Editor"
+      }
     ],
     "resources": {
       "icons/markdown-document.ico": "markdown-document.ico"

@@ -4,12 +4,27 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore, viewerKindForPath } from '../stores/editorStore';
-import { useWorkspaceStore } from '../stores/workspaceStore';
+import { documentOpened } from './document-events';
 import { basename } from './path';
+
+/** Asked before any document opens; answering false leaves things as they
+ *  are. The viewer, which shows one document at a time, uses it to offer to
+ *  save the one it is about to replace. Out of the box every open goes ahead. */
+let mayOpen: (path: string) => Promise<boolean> = async () => true;
+
+export function setOpenGuard(guard: (path: string) => Promise<boolean>): void {
+  mayOpen = guard;
+}
+
+/** Both ways of opening a file end here: what else happens is the app's
+ *  (document-events.ts). */
+function opened(path: string): void {
+  documentOpened(path);
+}
 
 /** Open a file as the active editor tab. Viewer files (pdf/html) never
  *  touch read_file — PDFs aren't UTF-8; they render from disk via the
- *  asset protocol. DFD stripping happens in the store (openFile/reloadTab),
+ *  asset protocol. Load cleaning happens in the store (openFile/reloadTab),
  *  not here. Silently no-ops on read failure (the file may have been
  *  deleted since the reference was made). */
 export async function openFileByPath(
@@ -17,6 +32,7 @@ export async function openFileByPath(
   opts?: { title?: string },
 ): Promise<void> {
   if (!path) return;
+  if (!(await mayOpen(path))) return;
   const name = basename(path);
   // Tab title convention: markdown drops its extension (wikilink-style);
   // every other type keeps it visible.
@@ -31,7 +47,7 @@ export async function openFileByPath(
       dirty: false,
       viewerKind,
     });
-    useWorkspaceStore.getState().setSelectedFile(path);
+    opened(path);
     return;
   }
   try {
@@ -43,7 +59,7 @@ export async function openFileByPath(
       dirty: false,
       externallyModified: false,
     });
-    useWorkspaceStore.getState().setSelectedFile(path);
+    opened(path);
   } catch (err) {
     console.error('Failed to open file:', path, err);
   }

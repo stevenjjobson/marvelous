@@ -12,6 +12,9 @@ interface AppState {
   // CSS `zoom`.
   editorScale: number;
   previewScale: number;
+  /** Zoom of the whole window, document included. The two scales above apply
+   *  on top of it. Applied by lib/zoom, which is the only caller of its setter. */
+  uiScale: number;
   // Editor gutter-column visibility cycle: 0 = both shown, 1 = hide line
   // numbers, 2 = hide lint column, 3 = hide both.
   gutterVisibility: number;
@@ -22,6 +25,9 @@ interface AppState {
    *  MINIMAP_MODES (0 = off). The toolbar's Map button cycles it rather than
    *  toggling, so fidelity and visibility share one control. */
   minimapMode: number;
+  /** Pictures on the web load with the document. Off, each waits for a click
+   *  (lib/remote-images) and a diagram leaves them out (lib/mermaid-render). */
+  webPictures: boolean;
   /** Close-guard modal: window close was intercepted over dirty tabs. While
    *  true the modal owns the close flow — the close-requested handler
    *  preventDefaults everything (Alt+F4 spam mid-save must not destroy
@@ -54,10 +60,12 @@ interface AppState {
   setEditorLigatures: (enabled: boolean) => void;
   setEditorScale: (scale: number) => void;
   setPreviewScale: (scale: number) => void;
+  setUiScale: (scale: number) => void;
   setGutterVisibility: (v: number) => void;
   toggleSidebar: () => void;
   toggleHeader: () => void;
   setMinimapMode: (v: number) => void;
+  setWebPictures: (load: boolean) => void;
   setCloseGuardOpen: (open: boolean) => void;
   setPaletteOpen: (open: boolean) => void;
   setLastSearch: (query: string | null) => void;
@@ -108,6 +116,7 @@ export const useAppStore = create<AppState>((set) => ({
   editorLigatures: false,
   editorScale: readScale('marvelous-editor-scale'),
   previewScale: readScale('marvelous-preview-scale'),
+  uiScale: readScale('marvelous-ui-scale'),
   gutterVisibility: (() => {
     const raw = parseInt(localStorage.getItem('marvelous-gutter-visibility') ?? '0', 10);
     return Number.isInteger(raw) && raw >= 0 && raw <= 3 ? raw : 0;
@@ -128,6 +137,7 @@ export const useAppStore = create<AppState>((set) => ({
     // silhouette mode, which is exactly what that flag used to draw.
     return localStorage.getItem('marvelous-minimap') === 'false' ? 0 : 1;
   })(),
+  webPictures: localStorage.getItem('marvelous-web-pictures') !== 'false',
   closeGuardOpen: false,
   paletteOpen: false,
   lastSearch: null,
@@ -166,6 +176,10 @@ export const useAppStore = create<AppState>((set) => ({
     applyRegionScaleVar('preview', scale);
     set({ previewScale: scale });
   },
+  setUiScale: (scale) => {
+    localStorage.setItem('marvelous-ui-scale', String(scale));
+    set({ uiScale: scale });
+  },
   setGutterVisibility: (v) => {
     localStorage.setItem('marvelous-gutter-visibility', String(v));
     set({ gutterVisibility: v });
@@ -176,6 +190,10 @@ export const useAppStore = create<AppState>((set) => ({
   setMinimapMode: (v) => {
     localStorage.setItem('marvelous-minimap-mode', String(v));
     set({ minimapMode: v });
+  },
+  setWebPictures: (load) => {
+    localStorage.setItem('marvelous-web-pictures', String(load));
+    set({ webPictures: load });
   },
   setCloseGuardOpen: (open) => set({ closeGuardOpen: open }),
   setPaletteOpen: (open) => set({ paletteOpen: open }),

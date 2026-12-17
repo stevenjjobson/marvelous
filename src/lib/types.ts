@@ -24,8 +24,9 @@ export interface EditorTab {
   /** Size of what the other tool did — baseline vs disk, NOT disk vs buffer,
    *  so the user's own unsaved typing is never counted as theirs. */
   externalStat?: { added: number; removed: number };
-  /** Non-null: read-only iframe viewer tab (content stays ''; never saved). */
-  viewerKind?: 'pdf' | 'html';
+  /** Non-null: read-only viewer tab (content stays ''; never saved). 'pdf',
+   *  'html' or an object type's id, from viewerKindForPath. */
+  viewerKind?: string;
 }
 
 /** One node of the workspace file tree (mirror of Rust FileNode). */

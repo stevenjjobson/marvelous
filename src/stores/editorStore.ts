@@ -1,6 +1,8 @@
+import { dropState, moveState } from '../lib/editor-states';
 import { create } from 'zustand';
 import { sameFind, type LiveFind } from '../lib/rendered-find';
-import { stripDfdLayers } from '../lib/dfd';
+import { cleanOnLoad } from '../lib/content-filters';
+import { objectTypeFor } from '../lib/object-types';
 import { basename } from '../lib/path';
 import type { EditorMode, EditorTab } from '../lib/types';
 
@@ -23,12 +25,13 @@ export function editorLanguageForPath(path: string): EditorLanguage {
 }
 
 /** Viewer routing for a file path — non-null means the file opens as a
- *  read-only viewer tab (iframe-based) and must NEVER go through read_file
- *  (PDFs are not UTF-8). */
-export function viewerKindForPath(path: string): 'pdf' | 'html' | null {
+ *  read-only viewer tab and must NEVER go through read_file (they are not
+ *  UTF-8). PDF and HTML have a page of their own; anything else is shown by its
+ *  object type, whose id this then is. */
+export function viewerKindForPath(path: string): string | null {
   if (/\.pdf$/i.test(path)) return 'pdf';
   if (/\.html?$/i.test(path)) return 'html';
-  return null;
+  return objectTypeFor(path)?.id ?? null;
 }
 
 /** Tab title convention: markdown drops its extension (wikilink-style),
@@ -108,8 +111,8 @@ interface EditorState {
   /** The search now in force, or null. Published by the editor while its panel
    *  is open and kept when the editor unmounts, so a change of view carries it:
    *  Preview and Split highlight it in the page, and the next editor opens its
-   *  panel on it. One for the app, not one per tab, because the editor itself
-   *  keeps its panel and query when you switch tabs. */
+   *  panel on it. One for the app, not one per tab: the search stays in force as
+   *  you go from one tab to the next. */
   liveFind: LiveFind | null;
   compareState: CompareState | null;
   /** Pre-transfer snapshots, keyed by tab path. Written on the FIRST
@@ -125,10 +128,8 @@ interface EditorState {
   /** A line some other surface has asked to be revealed in a file (0-based).
    *  Consumed by MarkdownEditor once THAT file's content has rendered, which
    *  is why this is a store field and not a scroll issued at the call site:
-   *  the editor is not remounted on a tab switch (panelKey carries panel ids,
-   *  not the path), so the live EditorView still holds the PREVIOUS document
-   *  for a beat after the tab changes. Scrolling it then lands on the wrong
-   *  line of the wrong file, or throws past the end of a shorter one.
+   *  each tab has its own editor, which does not exist yet for a beat after
+   *  the tab changes.
    *
    *  `query`, when present, is the term that found this line — handed to
    *  CodeMirror's own search so every other match in the file lights up and
@@ -137,7 +138,7 @@ interface EditorState {
    *
    *  `line` is a HINT, not a coordinate, and null means "no particular line —
    *  just show me the term". The scan indexes the file on DISK while the
-   *  editor holds stripDfdLayers output, so on a DFD-managed file the two
+   *  editor holds cleanOnLoad output, so where that removed lines the two
    *  number the same document differently; the editor reconciles that against
    *  the buffer it actually has. */
   pendingReveal: { path: string; line: number | null; query?: string } | null;
@@ -238,7 +239,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       // wikilink, OS open, git revert) yields a pure human-content doc.
       // The watcher baseline is captured HERE, from the same strip, so the
       // two can never disagree about what "unchanged" means.
-      const stripped = stripDfdLayers(tab.content);
+      const stripped = cleanOnLoad(tab.content);
       const clean = { ...tab, content: stripped, diskContent: stripped };
       set((state) => ({
         tabs: [...state.tabs, clean],
@@ -249,6 +250,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   closeTab: (path) => {
+    dropState(path);
     set((state) => {
       const newTabs = state.tabs.filter((t) => t.path !== path);
       let newActive = state.activeTabPath;
@@ -280,6 +282,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // rename moves the bytes, it does not change them, so the watcher baseline
   // is still correct at the new path.
   rekeyTab: (oldPath, newPath) => {
+    moveState(oldPath, newPath);
     set((state) => {
       if (!state.tabs.some((t) => t.path === oldPath)) return {};
       return {
@@ -326,7 +329,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // (markTabClean has no callers).
   reloadTab: (path, content) =>
     set((state) => {
-      const stripped = stripDfdLayers(content);
+      const stripped = cleanOnLoad(content);
       return {
         tabs: state.tabs.map((t) =>
           t.path === path

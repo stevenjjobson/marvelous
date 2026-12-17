@@ -1,40 +1,50 @@
 mod commands;
 mod error;
-mod git;
+#[cfg(feature = "full")]
+mod full;
 mod launch;
 mod state;
 
-use commands::{
-    config_commands, file_ops, fs_commands, git_commands, outline_commands, search_commands,
-    watch_commands, workspace_commands,
-};
+use commands::{config_commands, fs_commands, outline_commands, watch_commands};
+
+/// The commands both apps answer: reading, writing and watching documents,
+/// the outline, settings and files handed over by Windows.
+fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        fs_commands::read_file,
+        fs_commands::save_file,
+        fs_commands::save_file_external,
+        fs_commands::file_facts,
+        fs_commands::resolve_linked_file,
+        fs_commands::read_image_data_url,
+        fs_commands::reveal_in_explorer,
+        fs_commands::open_path_default,
+        fs_commands::open_in_shell,
+        fs_commands::list_folder_markdown,
+        outline_commands::markdown_headings,
+        watch_commands::watch_files,
+        config_commands::load_config,
+        config_commands::save_config,
+        launch::take_launch_files,
+    ]
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default();
+    #[allow(unused_mut)] // reassigned only in the full app
+    let mut builder = tauri::Builder::<tauri::Wry>::default();
 
-    // Single-instance must be the FIRST registered plugin. A second launch
-    // (e.g. double-clicking an associated file) lands here: queue the file,
-    // nudge the frontend, focus the existing window, and the new process exits.
-    #[cfg(desktop)]
+    // The full app keeps one window: a second launch hands its file to the
+    // first. The viewer opens every file in its own window, so a second launch
+    // simply runs. Single-instance must be the FIRST registered plugin.
+    #[cfg(all(desktop, feature = "full"))]
     {
-        use tauri::{Emitter, Manager};
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            if let Some(path) = launch::extract_file_arg(&argv[1..], Some(&cwd)) {
-                app.state::<state::AppState>()
-                    .pending_open
-                    .lock()
-                    .unwrap()
-                    .push(path);
-                let _ = app.emit_to("main", "marvelous://open-pending", ());
-            }
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }));
+        builder = full::single_instance(builder);
     }
+
+    let shared = shared_handler();
+    #[cfg(feature = "full")]
+    let full_handler = full::handler();
 
     builder
         .plugin(tauri_plugin_dialog::init())
@@ -55,53 +65,13 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            workspace_commands::open_workspace,
-            workspace_commands::get_workspace,
-            workspace_commands::list_workspace_files,
-            workspace_commands::list_markdown_files,
-            workspace_commands::get_markdown_backlinks,
-            workspace_commands::get_wikilink_refs,
-            workspace_commands::rewrite_text_links,
-            workspace_commands::get_home_dir,
-            workspace_commands::list_dir,
-            workspace_commands::list_drives,
-            workspace_commands::is_obsidian_vault,
-            fs_commands::read_file,
-            fs_commands::save_file,
-            fs_commands::save_file_external,
-            fs_commands::read_image_data_url,
-            fs_commands::reveal_in_explorer,
-            fs_commands::open_path_default,
-            fs_commands::open_in_shell,
-            file_ops::fs_create_file,
-            file_ops::fs_create_dir,
-            file_ops::fs_rename,
-            file_ops::fs_duplicate,
-            file_ops::fs_move,
-            file_ops::fs_trash,
-            file_ops::fs_rewrite_spans,
-            outline_commands::markdown_headings,
-            search_commands::search_workspace,
-            search_commands::file_stats,
-            watch_commands::watch_files,
-            watch_commands::watch_workspace,
-            git_commands::git_discover_root,
-            git_commands::git_repo_status,
-            git_commands::git_status_for_path,
-            git_commands::git_repo_log,
-            git_commands::git_commit_details,
-            git_commands::git_auto_commit,
-            git_commands::git_checkpoint,
-            git_commands::git_file_history,
-            git_commands::git_file_at_commit,
-            git_commands::git_file_diff_range,
-            git_commands::git_has_unrecorded_text,
-            git_commands::git_revert_file,
-            config_commands::load_config,
-            config_commands::save_config,
-            launch::take_launch_files,
-        ])
+        .invoke_handler(move |invoke| {
+            #[cfg(feature = "full")]
+            if full::COMMANDS.contains(&invoke.message.command()) {
+                return full_handler(invoke);
+            }
+            shared(invoke)
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

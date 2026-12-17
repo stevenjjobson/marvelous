@@ -20,6 +20,11 @@ export function estimateTokens(chars: number, words: number): number {
   return Math.max(Math.round(chars / 4), Math.round(words / 0.75));
 }
 
+/** The estimate for a piece of text in hand. */
+export function countTokens(text: string): number {
+  return estimateTokens(text.length, text.split(/[ \n\t\r]+/).filter(Boolean).length);
+}
+
 /** Thousands stay exact; past 10k there is rarely room for six digits of a
  *  number that is an estimate anyway. */
 export function compactCount(n: number): string {

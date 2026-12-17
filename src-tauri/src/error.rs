@@ -6,8 +6,10 @@ pub enum AppError {
     Io(#[from] std::io::Error),
     #[error("file not found: {0}")]
     FileNotFound(String),
+    #[cfg(feature = "full")]
     #[error("git error: {0}")]
     Git(String),
+    #[cfg(feature = "full")]
     #[error("no git repository in the current workspace")]
     NoRepo,
     #[error("no workspace is open")]

@@ -11,6 +11,7 @@
 // specifically to avoid reaching into the statically-importing MermaidBlock.)
 
 import type { MermaidConfig } from 'mermaid';
+import { useAppStore } from '../stores/appStore';
 
 export type MermaidBucket = 'default' | 'dark';
 
@@ -67,6 +68,28 @@ export function pickMermaidTheme(theme: string): MermaidBucket {
   return LIGHT_THEMES.includes(theme) ? 'default' : 'dark';
 }
 
+/** With web pictures off, every diagram is drawn without them, and kept apart
+ *  from the same one drawn with them: there are too many ways to name a picture
+ *  to tell beforehand which diagrams do. */
+const picturesOff = () => !useAppStore.getState().webPictures;
+
+/** One clear pixel, for where a diagram insists on a picture. Without a `;`,
+ *  which would end a statement in a sequence diagram. */
+const NOTHING = 'data:image/gif,GIF89a%01%00%01%00%80%00%00%00%00%00%FF%FF%FF%21%F9%04%01%00%00%00%00%2C%00%00%00%00%01%00%01%00%00%02%01D%00%3B';
+const ON_THE_WEB = /^["']?\s*(?:https?:|[\\/]{2})/i;
+
+/** Where a diagram names a picture outside a label: the image shape, the icon of
+ *  someone in a sequence, and a style. Labels are left to LABEL_PICTURES. */
+function withoutWebPictures(code: string): string {
+  return code
+    .replace(/(["']?\b(?:img|icon)\b["']?\s*:\s*)("[^"]*"|'[^']*'|[^\s,}]+)/gi, (all, key: string, value: string) =>
+      ON_THE_WEB.test(value) ? `${key}"${NOTHING}"` : all)
+    .replace(/\burl\(([^)]*)\)/gi, (all, value: string) => (ON_THE_WEB.test(value.trim()) ? 'none' : all));
+}
+
+/** Whatever in a label can fetch a picture. */
+const LABEL_PICTURES = { tags: ['img', 'image', 'input', 'svg'], attributes: ['background'] };
+
 /** Cache/identity key. Callers that key their OWN per-diagram state (zoom, for
  *  instance) should use this so their entries line up with the SVG's. */
 export function mermaidCacheKey(bucket: MermaidBucket, code: string): string {
@@ -78,7 +101,7 @@ export function mermaidCacheKey(bucket: MermaidBucket, code: string): string {
   // depends on — and an un-normalized key would have split them into two cache
   // entries, quietly making the prewarm useless for the exact case it exists
   // to serve.
-  return `${bucket}|${code.trim()}`;
+  return `${bucket}${picturesOff() ? '|without' : ''}|${code.trim()}`;
 }
 
 // Rendered-SVG cache keyed on the COLLAPSED bucket, not the raw theme name, so
@@ -112,10 +135,30 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-async function renderMermaidSvg(bucket: MermaidBucket, code: string): Promise<string> {
+/** What a diagram may hold. Mermaid puts its labels in the page while it works,
+ *  so a player in one would fetch its file before anything could clean the
+ *  result, past the policy in index.html, which has to let our own players
+ *  read. A document cannot change this from its own settings. */
+export const DIAGRAM_SAFETY = {
+  securityLevel: 'strict' as const,
+  dompurifyConfig: { FORBID_TAGS: ['style', 'audio', 'video', 'source', 'track'] },
+};
+
+async function renderMermaidSvg(bucket: MermaidBucket, code: string, without: boolean): Promise<string> {
   const { default: mermaid } = await import('mermaid');
-  mermaid.initialize({ ...documentScale(), startOnLoad: false, theme: bucket, securityLevel: 'strict' });
-  const { svg } = await mermaid.render(`mermaid-${++counter}`, code);
+  mermaid.initialize({
+    ...documentScale(),
+    startOnLoad: false,
+    theme: bucket,
+    ...DIAGRAM_SAFETY,
+    ...(without ? { dompurifyConfig: {
+      FORBID_TAGS: [...DIAGRAM_SAFETY.dompurifyConfig.FORBID_TAGS, ...LABEL_PICTURES.tags],
+      FORBID_ATTR: LABEL_PICTURES.attributes,
+    } } : {}),
+    // What a document may not set for itself: mermaid's own list, and its styles.
+    secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', ...(without ? ['themeCSS'] : [])],
+  });
+  const { svg } = await mermaid.render(`mermaid-${++counter}`, without ? withoutWebPictures(code) : code);
   return svg;
 }
 
@@ -124,6 +167,7 @@ async function renderMermaidSvg(bucket: MermaidBucket, code: string): Promise<st
  *  itself always survives, so one bad diagram can never deadlock the rest. */
 export function queueMermaidRender(bucket: MermaidBucket, code: string): Promise<string> {
   const key = mermaidCacheKey(bucket, code);
+  const without = picturesOff(); // as the key has it, however long the queue
   const cached = svgCache.get(key);
   if (cached) return Promise.resolve(cached);
 
@@ -131,7 +175,7 @@ export function queueMermaidRender(bucket: MermaidBucket, code: string): Promise
     // Another caller may have rendered this exact diagram while we waited.
     const ready = svgCache.get(key);
     if (ready) return ready;
-    const svg = await withTimeout(renderMermaidSvg(bucket, code), RENDER_TIMEOUT_MS);
+    const svg = await withTimeout(renderMermaidSvg(bucket, code, without), RENDER_TIMEOUT_MS);
     svgCache.set(key, svg);
     return svg;
   });

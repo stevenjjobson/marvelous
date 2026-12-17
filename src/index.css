@@ -7,6 +7,7 @@
 @import "./styles/fonts.css";
 @import "./styles/highlight.css";
 @import "./styles/prose.css";
+@import "./styles/objects.css";
 @import "./themes/forge-dark.css";
 @import "./themes/forge-light.css";
 @import "./themes/midnight.css";
@@ -87,6 +88,10 @@ body {
    scrollbar thumb at all. Declared on :root so the 5 tuned values still win
    (an attribute selector outranks :root) and no future theme ships tokenless. */
 :root {
+  /* The sidebar and its foot in the status bar are one column, and its tabs
+     share a rule with the document's. */
+  --sidebar-width: 230px;
+  --tab-row-height: 30px;
   --scrollbar-thumb: var(--color-border);
   --scrollbar-track: transparent;
 }
